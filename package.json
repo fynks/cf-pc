@@ -1,6 +1,6 @@
 {
   "name": "cf-pc",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Delete old Cloudflare Pages deployments, keeping the newest N and the live production deployment",
   "type": "module",
   "bin": {
@@ -30,10 +30,14 @@
   },
   "keywords": [
     "cloudflare",
+    "cloudflare-pages",
     "pages",
     "deployments",
     "cleanup",
-    "cli"
+    "cli",
+    "ci",
+    "devops",
+    "nodejs"
   ],
   "author": "fynks",
   "license": "MIT",

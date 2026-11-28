@@ -1,6 +1,21 @@
 # cf-pc
 
-Deletes old Cloudflare Pages deployments for a project, keeping the newest N and the live production deployment.
+[![npm version](https://img.shields.io/npm/v/cf-pc.svg)](https://www.npmjs.com/package/cf-pc)
+[![CI](https://github.com/fynks/cf-pc/actions/workflows/ci.yml/badge.svg)](https://github.com/fynks/cf-pc/actions/workflows/ci.yml)
+[![license](https://img.shields.io/npm/l/cf-pc.svg)](LICENSE)
+
+Prune old Cloudflare Pages deployments without deleting the one serving production. Keeps the newest N deployments, respects rollbacks by reading `canonical_deployment`, and makes `--dry-run` the safe first step.
+
+## Quickstart
+
+```bash
+npm i -g cf-pc
+export CF_API_TOKEN=...   # Cloudflare token with Pages:Edit
+export CF_ACCOUNT_ID=...  # your Cloudflare account ID
+
+cf-pc -p my-project --dry-run
+cf-pc -p my-project -k 5 --keep-production
+```
 
 ## Install
 

@@ -2,6 +2,14 @@
 
 All notable changes to `cf-pc` are documented in this file.
 
+## [0.2.1] - 2026-11-28
+
+### Changed
+
+- Added npm, CI, and license badges, a quickstart, and clearer positioning to the README.
+- Expanded npm keywords and filled in the GitHub repository description, homepage, and topics.
+- Documentation and metadata only; no CLI behavior changes.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
