@@ -1154,7 +1154,7 @@ Run the test suite with `npm test`. If you want a visual check, start the mock s
 - A partial failure shows `!`, not `✔`.
 - Piped output has no spinner frames.
 
-- [x] **Step 4: Verify the real dry run if credentials are available**
+- [ ] **Step 4: Verify the real dry run if credentials are available** — skipped: no live Cloudflare account verification performed.
 
 ```bash
 cf-pc -p <a-real-project> --dry-run

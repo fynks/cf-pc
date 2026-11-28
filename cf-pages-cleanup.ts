@@ -64,10 +64,19 @@ type Project = {
   canonical_deployment?: Deployment | null;
 };
 
-type LiveProduction = {
-  deployment?: Deployment;
-  reason: "canonical" | "newest-successful" | "newest-production" | "none";
-};
+type LiveProduction =
+  | { deployment: Deployment; reason: "canonical" | "newest-successful" | "newest-production" }
+  | { reason: "none" };
+
+type LiveSource = Exclude<LiveProduction["reason"], "none">;
+
+function liveProductionSource(reason: LiveSource): string {
+  switch (reason) {
+    case "canonical": return "canonical metadata";
+    case "newest-successful": return "fallback: newest successful production";
+    case "newest-production": return "fallback: newest production";
+  }
+}
 
 const COLUMNS = { action: 6, id: 8, date: 10, age: 4, env: 10 };
 const GAP = "  ";
@@ -308,12 +317,14 @@ function retryDelayMs(response: Response, attempt: number): number {
 async function apiRequest<T>(url: string, init: RequestInit = {}): Promise<T> {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     let response: Response;
+    let text: string;
     try {
       response = await fetch(url, {
         ...init,
         headers: { ...baseHeaders, ...init.headers },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
+      text = await response.text();
     } catch {
       if (attempt < MAX_ATTEMPTS) {
         if (process.env.CF_PC_DEBUG === "1") console.error(dim("Retrying after a network error..."));
@@ -325,7 +336,6 @@ async function apiRequest<T>(url: string, init: RequestInit = {}): Promise<T> {
         "Check your network or proxy, then retry.",
       );
     }
-    const text = await response.text();
     if (response.ok) {
       let data: unknown;
       try {
@@ -504,12 +514,7 @@ async function main() {
 
   if (live.deployment) {
     const id = live.deployment.short_id ?? live.deployment.id.slice(0, 8);
-    console.log(`Live production: ${id} (kept)`);
-    if (live.reason === "newest-production") {
-      console.log(
-        yellow("Warning: no successful production deployment was found; protecting the newest production deployment."),
-      );
-    }
+    console.log(`Live production: ${id} (kept — ${liveProductionSource(live.reason)})`);
   } else {
     console.log(yellow("No live production deployment found; nothing is protected."));
   }

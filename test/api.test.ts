@@ -49,6 +49,7 @@ test("keeps the canonical production deployment when a newer production exists",
     const newerRow = lines.find((line) => /^delete/.test(line) && line.includes("bbbbbbbb"));
     assert.match(canonicalRow ?? "", /^keep/);
     assert.match(newerRow ?? "", /^delete/);
+    assert.match(result.stdout, /Live production: cccccccc \(kept — canonical metadata\)/);
     assert.equal(api.deletedIds.length, 0);
   } finally {
     await api.close();
@@ -186,14 +187,14 @@ test("falls back to the newest successful production deployment", async () => {
   try {
     const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
     assert.equal(result.code, 0);
-    assert.match(result.stdout, /Live production: bbbbbbbb \(kept\)/);
+    assert.match(result.stdout, /Live production: bbbbbbbb \(kept — fallback: newest successful production\)/);
     assert.deepEqual(api.deletedIds, ["cccccccc-1111"]);
   } finally {
     await api.close();
   }
 });
 
-test("warns when protecting the newest production without a successful build", async () => {
+test("labels the newest production as a fallback when no successful build exists", async () => {
   const skipped = deployment("bbbbbbbb-1111", "production", "2026-11-26T10:00:00Z", {
     is_skipped: true,
     latest_stage: { status: "skipped" },
@@ -212,8 +213,8 @@ test("warns when protecting the newest production without a successful build", a
   try {
     const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
     assert.equal(result.code, 0);
-    assert.match(result.stdout, /Live production: bbbbbbbb \(kept\)/);
-    assert.match(result.stdout, /no successful production deployment/i);
+    assert.match(result.stdout, /Live production: bbbbbbbb \(kept — fallback: newest production\)/);
+    assert.doesNotMatch(result.stdout, /no successful production deployment/i);
     assert.deepEqual(api.deletedIds, []);
   } finally {
     await api.close();
@@ -384,6 +385,38 @@ test("a network reset is retried without aborting the other deletes", async () =
     assert.match(result.stdout, /1 failed/);
     assert.equal(resetAttempts, 3);
     for (const id of ids) assert.ok(api.deletedIds.includes(id), `${id} was not attempted`);
+  } finally {
+    await api.close();
+  }
+});
+
+test("retries a response body that fails while being read", async () => {
+  const items = [deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z")];
+  let deleteCalls = 0;
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: items });
+      return;
+    }
+    deleteCalls++;
+    if (deleteCalls === 1) {
+      res.writeHead(200, { "content-type": "application/json", "content-length": "80" });
+      res.write('{"success":true');
+      setImmediate(() => req.socket.destroy());
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 0);
+    assert.equal(deleteCalls, 2);
+    assert.match(result.stdout, /1 deleted/);
+    assert.doesNotMatch(result.stderr, /TypeError|terminated|at .*cf-pages-cleanup/);
   } finally {
     await api.close();
   }
