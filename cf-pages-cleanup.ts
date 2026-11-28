@@ -35,9 +35,22 @@ function humanAge(iso: string, now: number): string {
 
 type Deployment = {
   id: string;
+  short_id?: string;
   created_on: string;
   environment: string;
   url: string;
+  is_skipped?: boolean;
+  latest_stage?: { status: string };
+};
+
+type Project = {
+  name?: string;
+  canonical_deployment?: Deployment | null;
+};
+
+type LiveProduction = {
+  deployment?: Deployment;
+  reason: "canonical" | "newest-successful" | "newest-production" | "none";
 };
 
 type ApiResponse<T> = {
@@ -64,6 +77,15 @@ function formatDeployment(d: Deployment, now: number): string {
 
 function apiError(errors: ApiResponse<unknown>["errors"]): string {
   return errors?.map((e) => e.message).filter(Boolean).join("; ") || "unknown error";
+}
+
+class UserError extends Error {
+  hint?: string;
+  constructor(message: string, hint?: string) {
+    super(message);
+    this.name = "UserError";
+    this.hint = hint;
+  }
 }
 
 type Spinner = { update(text: string): void; stop(finalText?: string): void };
@@ -178,6 +200,54 @@ function formatHttpError(res: Awaited<ReturnType<typeof fetch>>, text: string): 
   return `${res.status} ${detail}`;
 }
 
+// Temporary wrapper; Task 4 replaces it with retries, timeouts, and ApiError.
+async function apiRequest<T>(url: string): Promise<T> {
+  const res = await fetch(url, { headers });
+  const text = await res.text();
+  if (!res.ok) throw new UserError(formatHttpError(res, text));
+  let data: ApiResponse<T>;
+  try {
+    data = JSON.parse(text) as ApiResponse<T>;
+  } catch {
+    throw new UserError("Cloudflare returned an unexpected response.");
+  }
+  if (data === null || typeof data !== "object") {
+    throw new UserError("Cloudflare returned an unexpected response.");
+  }
+  return data.result;
+}
+
+async function getProject(): Promise<Project> {
+  let data: Project;
+  try {
+    data = await apiRequest<Project>(PROJECT_URL);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new UserError(
+      `Could not read project metadata: ${message}`,
+      "The live production deployment cannot be determined, so nothing was deleted.",
+    );
+  }
+  if (data === null || typeof data !== "object") {
+    throw new UserError("Cloudflare returned an unexpected project response.");
+  }
+  return data;
+}
+
+function selectLiveProduction(project: Project, deployments: Deployment[]): LiveProduction {
+  const canonical = project.canonical_deployment;
+  if (canonical?.id && canonical.is_skipped !== true) {
+    return { deployment: canonical, reason: "canonical" };
+  }
+  const successful = deployments.find(
+    (d) => d.environment === "production" && d.is_skipped !== true && d.latest_stage?.status === "success",
+  );
+  if (successful) return { deployment: successful, reason: "newest-successful" };
+  const anyProduction = deployments.find((d) => d.environment === "production");
+  if (anyProduction) return { deployment: anyProduction, reason: "newest-production" };
+  return { reason: "none" };
+}
+
 async function listAll(onProgress?: (count: number) => void): Promise<Deployment[]> {
   const all: Deployment[] = [];
   let page = 1;
@@ -240,25 +310,40 @@ async function main() {
   );
 
   const fetching = spinner("Fetching deployments…");
+  let project: Project;
   let deployments: Deployment[];
   try {
-    deployments = await listAll((n) => fetching.update(`Fetching deployments… ${n} found`));
-  } catch (err) {
-    fetching.stop(red("✘ Fetch failed"));
-    throw err;
+    [project, deployments] = await Promise.all([
+      getProject(),
+      listAll((n) => fetching.update(`Fetching deployments… ${n} found`)),
+    ]);
+  } finally {
+    fetching.stop();
   }
-  fetching.stop(`Found ${bold(String(deployments.length))} deployments`);
+  console.log(`Found ${bold(String(deployments.length))} deployments`);
 
   // API returns newest first; sort explicitly to be safe.
   deployments.sort(
     (a, b) => new Date(b.created_on).getTime() - new Date(a.created_on).getTime()
   );
 
-  // Never delete the live production deployment, even if a burst of previews
-  // pushes it out of the newest KEEP.
-  const liveProduction = deployments.find((d) => d.environment === "production");
   const keepIds = new Set(deployments.slice(0, KEEP).map((d) => d.id));
-  if (liveProduction) keepIds.add(liveProduction.id);
+  // Never delete the deployment actually serving production, even when a
+  // rollback has made it older than the newest production deployment.
+  const live = selectLiveProduction(project, deployments);
+  if (live.deployment) keepIds.add(live.deployment.id);
+
+  if (live.deployment) {
+    const id = live.deployment.short_id ?? live.deployment.id.slice(0, 8);
+    console.log(`Live production: ${id} (kept)`);
+    if (live.reason === "newest-production") {
+      console.log(
+        yellow("Warning: no successful production deployment was found; protecting the newest production deployment."),
+      );
+    }
+  } else {
+    console.log(yellow("No live production deployment found; nothing is protected."));
+  }
 
   const now = Date.now();
   const toDelete = deployments.filter((d) => !keepIds.has(d.id));
