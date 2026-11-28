@@ -8,7 +8,12 @@ import pkg from "./package.json" with { type: "json" };
 const DEFAULT_JOBS = 5;
 const USAGE = "Usage: cf-pc -p <project> [-k keep] [-j jobs] [-h] [--dry-run] [--version]";
 
-const COLORS = process.stdout.isTTY === true && !process.env.NO_COLOR;
+const IS_TTY = process.stdout.isTTY === true;
+const NO_COLOR = "NO_COLOR" in process.env;
+const FORCE_COLOR = process.env.FORCE_COLOR;
+const COLORS = FORCE_COLOR !== undefined && FORCE_COLOR !== ""
+  ? FORCE_COLOR !== "0" && FORCE_COLOR !== "false"
+  : IS_TTY && !NO_COLOR;
 
 function wrap(code: number, text: string): string {
   return COLORS ? `\x1b[${code}m${text}\x1b[0m` : text;
@@ -128,9 +133,9 @@ class UserError extends Error {
 type Spinner = { update(text: string): void; stop(finalText?: string): void };
 
 function spinner(initialText: string): Spinner {
-  if (!COLORS) {
+  if (!IS_TTY) {
     console.log(initialText);
-    return { update: () => {}, stop: (final) => final && console.log(final) };
+    return { update: () => {}, stop: (final) => { if (final !== undefined) console.log(final); } };
   }
   const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
   let i = 0;
@@ -138,6 +143,7 @@ function spinner(initialText: string): Spinner {
   const draw = () => process.stdout.write(`\r\x1b[2K${cyan(frames[i++ % frames.length])} ${text}`);
   draw();
   const timer = setInterval(draw, 80);
+  timer.unref();
   return {
     update(next) {
       text = next;
@@ -414,7 +420,7 @@ async function deleteAll(
   let index = 0;
   let deleted = 0;
   let alreadyGone = 0;
-  const progress = spinner(`Deleting ${deleted}/${total}`);
+  const progress = spinner(`Deleting ${total} ${plural(total, "deployment")}…`);
 
   async function worker() {
     while (index < total) {
@@ -518,7 +524,8 @@ async function main() {
   const parts = [`${deleted} deleted`];
   if (alreadyGone) parts.push(`${alreadyGone} already gone`);
   if (failures.length) parts.push(`${failures.length} failed`);
-  console.log(`${green("✔")} ${parts.join(", ")} in ${dim(`${seconds}s`)}`);
+  const icon = failures.length === 0 ? green("✔") : deleted + alreadyGone === 0 ? red("✘") : yellow("!");
+  console.log(`${icon} ${parts.join(", ")} in ${dim(`${seconds}s`)}`);
   if (failures.length) process.exitCode = 1;
 }
 

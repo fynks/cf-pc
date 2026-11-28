@@ -508,3 +508,143 @@ test("renders an invalid deployment date as placeholders", async () => {
     await api.close();
   }
 });
+
+test("piped output has no ANSI escapes, carriage returns, or false progress", async () => {
+  const items = [
+    deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z"),
+    deployment("bbbbbbbb-1111", "preview", "2026-11-26T10:00:00Z"),
+  ];
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: items });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 0);
+    assert.doesNotMatch(result.stdout, /\x1b\[/);
+    assert.doesNotMatch(result.stdout, /\r/);
+    assert.doesNotMatch(result.stdout, /Deleting 0\//);
+    assert.match(result.stdout, /2 deleted/);
+  } finally {
+    await api.close();
+  }
+});
+
+test("summary uses a green check when every delete succeeds", async () => {
+  const items = [
+    deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z"),
+    deployment("bbbbbbbb-1111", "preview", "2026-11-26T10:00:00Z"),
+  ];
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: items });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /2 deleted/);
+    assert.match(result.stdout, /^✔ /m);
+  } finally {
+    await api.close();
+  }
+});
+
+test("summary uses a yellow bang when some deletes fail", async () => {
+  const items = [
+    deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z"),
+    deployment("bbbbbbbb-1111", "preview", "2026-11-26T10:00:00Z"),
+    deployment("cccccccc-1111", "preview", "2026-11-25T10:00:00Z"),
+  ];
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: items });
+      return;
+    }
+    if (req.method === "DELETE" && req.url?.includes("aaaaaaaa")) {
+      json(res, 400, { success: false, errors: [{ message: "bad request" }] });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 1);
+    assert.match(result.stdout, /2 deleted, 1 failed/);
+    assert.match(result.stdout, /^! /m);
+  } finally {
+    await api.close();
+  }
+});
+
+test("summary uses a red cross when every delete fails", async () => {
+  const items = [
+    deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z"),
+    deployment("bbbbbbbb-1111", "preview", "2026-11-26T10:00:00Z"),
+  ];
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: items });
+      return;
+    }
+    json(res, 400, { success: false, errors: [{ message: "bad request" }] });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 1);
+    assert.match(result.stdout, /0 deleted, 2 failed/);
+    assert.match(result.stdout, /^✘ /m);
+  } finally {
+    await api.close();
+  }
+});
+
+test("FORCE_COLOR enables color in piped output and wins over NO_COLOR", async () => {
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: [deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z")] });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const forced = await runCli(["-p", "demo", "--dry-run"], { CF_PC_API_BASE: api.baseUrl, FORCE_COLOR: "1" });
+    assert.equal(forced.code, 0);
+    assert.match(forced.stdout, /\x1b\[/);
+
+    const bothSet = await runCli(["-p", "demo", "--dry-run"], {
+      CF_PC_API_BASE: api.baseUrl,
+      FORCE_COLOR: "1",
+      NO_COLOR: "1",
+    });
+    assert.equal(bothSet.code, 0);
+    assert.match(bothSet.stdout, /\x1b\[/);
+  } finally {
+    await api.close();
+  }
+});
