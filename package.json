@@ -43,5 +43,8 @@
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^26.6.11"
+  },
+  "dependencies": {
+    "cf-pc": "^0.2.1"
   }
 }
