@@ -428,3 +428,83 @@ test("stops when pagination does not advance", async () => {
     await api.close();
   }
 });
+
+test("dry run table header aligns with the deployment rows", async () => {
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: [deployment("abcdef12-1111", "preview", "2026-11-27T10:00:00Z")] });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0", "--dry-run"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 0);
+    const lines = result.stdout.split("\n");
+    const header = lines.find((line) => line.startsWith("ACTION"));
+    const row = lines.find((line) => line.includes("abcdef12"));
+    assert.ok(header);
+    assert.ok(row);
+    assert.equal(header.indexOf("ID"), row.indexOf("abcdef12"));
+    assert.equal(header.indexOf("DATE"), row.indexOf("2026-11-27"));
+    assert.equal(header.indexOf("ENV"), row.indexOf("preview"));
+    assert.equal(header.indexOf("URL"), row.indexOf("https://"));
+  } finally {
+    await api.close();
+  }
+});
+
+test("uses singular and environment counts in the deployment summary", async () => {
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: [deployment("abcdef12-1111", "preview", "2026-11-27T10:00:00Z")] });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "--dry-run"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /^cf-pc \d+\.\d+\.\d+/m);
+    assert.match(result.stdout, /Found 1 deployment\b/);
+    assert.doesNotMatch(result.stdout, /Found 1 deployments/);
+    assert.match(result.stdout, /Found 1 deployment \(1 preview, 0 production\)/);
+    assert.match(result.stdout, /✔ Nothing to delete \(1 kept\)\./);
+  } finally {
+    await api.close();
+  }
+});
+
+test("renders an invalid deployment date as placeholders", async () => {
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: [deployment("abcdef12-1111", "preview", "not-a-date")] });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0", "--dry-run"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /\?/);
+    assert.doesNotMatch(result.stdout, /NaN/);
+    assert.match(result.stdout, /Dry run: 1 would be deleted, 0 kept\./);
+    assert.match(result.stdout, /Run without --dry-run to delete\./);
+    const row = result.stdout.split("\n").find((line) => line.includes("abcdef12"));
+    assert.match(row ?? "", /\s-\s+\?\s/);
+  } finally {
+    await api.close();
+  }
+});

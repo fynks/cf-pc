@@ -25,12 +25,23 @@ function pad(text: string, width: number): string {
   return text.length >= width ? text : text + " ".repeat(width - text.length);
 }
 
+function plural(count: number, one: string, many?: string): string {
+  return count === 1 ? one : (many ?? `${one}s`);
+}
+
+function formatDate(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "-" : date.toISOString().slice(0, 10);
+}
+
 function humanAge(iso: string, now: number): string {
-  const minutes = Math.floor((now - new Date(iso).getTime()) / 60_000);
+  const elapsed = now - new Date(iso).getTime();
+  if (!Number.isFinite(elapsed)) return "?";
+  const minutes = Math.max(0, Math.floor(elapsed / 60_000));
   if (minutes < 60) return `${minutes}m`;
   if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
-  if (minutes < 43200) return `${Math.floor(minutes / 1440)}d`;
-  return `${Math.floor(minutes / 43200)}mo`;
+  if (minutes < 525_600) return `${Math.floor(minutes / 1440)}d`;
+  return `${Math.floor(minutes / 525_600)}y`;
 }
 
 type Deployment = {
@@ -53,20 +64,40 @@ type LiveProduction = {
   reason: "canonical" | "newest-successful" | "newest-production" | "none";
 };
 
-const TABLE_HEADER = pad("ID", 8) + "  " + pad("DATE", 10) + "  " + pad("AGE", 4) + "  " + pad("ENV", 11) + "URL";
-const TAG_WIDTH = 7;
+const COLUMNS = { action: 6, id: 8, date: 10, age: 4, env: 10 };
+const GAP = "  ";
 
-function formatDeployment(d: Deployment, now: number): string {
-  return (
-    pad(d.id.slice(0, 8), 8) +
-    "  " +
-    pad(d.created_on.slice(0, 10), 10) +
-    "  " +
-    pad(humanAge(d.created_on, now), 4) +
-    "  " +
-    pad(d.environment, 11) +
-    d.url
-  );
+function tableHeader(): string {
+  return [
+    pad("ACTION", COLUMNS.action),
+    pad("ID", COLUMNS.id),
+    pad("DATE", COLUMNS.date),
+    pad("AGE", COLUMNS.age),
+    pad("ENV", COLUMNS.env),
+    "URL",
+  ].join(GAP);
+}
+
+function formatRow(d: Deployment, action: "keep" | "delete", now: number): string {
+  const tag = pad(action, COLUMNS.action);
+  return [
+    action === "keep" ? dim(tag) : yellow(tag),
+    pad(d.short_id ?? d.id.slice(0, 8), COLUMNS.id),
+    pad(formatDate(d.created_on), COLUMNS.date),
+    pad(humanAge(d.created_on, now), COLUMNS.age),
+    pad(d.environment, COLUMNS.env),
+    d.url,
+  ].join(GAP);
+}
+
+function countByEnvironment(deployments: Deployment[]): { preview: number; production: number } {
+  let preview = 0;
+  let production = 0;
+  for (const d of deployments) {
+    if (d.environment === "preview") preview++;
+    else if (d.environment === "production") production++;
+  }
+  return { preview, production };
 }
 
 const MAX_ATTEMPTS = 3;
@@ -414,7 +445,7 @@ async function main() {
 
   const mode = DRY_RUN ? yellow("dry run") : green("live");
   console.log(
-    bold("cf-pages-cleanup") +
+    bold(`cf-pc ${pkg.version}`) +
       dim(`  ·  project ${PROJECT}  ·  keep last ${KEEP}  ·  jobs ${JOBS}  ·  ${mode}`)
   );
 
@@ -429,7 +460,8 @@ async function main() {
   } finally {
     fetching.stop();
   }
-  console.log(`Found ${bold(String(deployments.length))} deployments`);
+  const counts = countByEnvironment(deployments);
+  console.log(`Found ${deployments.length} ${plural(deployments.length, "deployment")} (${counts.preview} preview, ${counts.production} production)`);
 
   // API returns newest first; sort explicitly to be safe.
   deployments.sort(
@@ -460,18 +492,18 @@ async function main() {
   console.log(`Keeping ${bold(String(deployments.length - toDelete.length))}, deleting ${bold(String(toDelete.length))}`);
 
   if (toDelete.length === 0) {
-    console.log(green("Nothing to delete: already within the keep limit."));
+    console.log(green(`✔ Nothing to delete (${deployments.length} kept).`));
     return;
   }
 
   if (DRY_RUN) {
-    console.log(dim(TABLE_HEADER));
+    console.log(dim(tableHeader()));
     for (const d of deployments) {
-      const row = formatDeployment(d, now);
-      const tag = keepIds.has(d.id) ? dim(pad("keep", TAG_WIDTH)) : yellow(pad("delete", TAG_WIDTH));
-      console.log(tag + (keepIds.has(d.id) ? dim(row) : row));
+      const action = keepIds.has(d.id) ? "keep" : "delete";
+      console.log(formatRow(d, action, now));
     }
-    console.log(`Dry run: nothing deleted.`);
+    console.log(`Dry run: ${toDelete.length} would be deleted, ${deployments.length - toDelete.length} kept.`);
+    console.log(dim("Run without --dry-run to delete."));
     return;
   }
 
