@@ -157,7 +157,9 @@ if (!token || !accountId) {
   process.exit(1);
 }
 
-const base = `https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${PROJECT}/deployments`;
+const API_BASE = (process.env.CF_PC_API_BASE ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/, "");
+const PROJECT_URL = `${API_BASE}/accounts/${encodeURIComponent(accountId)}/pages/projects/${encodeURIComponent(PROJECT)}`;
+const DEPLOYMENTS_URL = `${PROJECT_URL}/deployments`;
 
 const headers = {
   Authorization: `Bearer ${token}`,
@@ -180,7 +182,7 @@ async function listAll(onProgress?: (count: number) => void): Promise<Deployment
   const all: Deployment[] = [];
   let page = 1;
   while (true) {
-    const res = await fetch(`${base}?page=${page}&per_page=25`, { headers });
+    const res = await fetch(`${DEPLOYMENTS_URL}?page=${page}&per_page=25`, { headers });
     const data: ApiResponse<Deployment[]> = await res.json();
     if (res.status === 401) {
       throw new Error("Unauthorized (401): the API token is invalid or expired. Create a new token with Pages:Edit permission.");
@@ -198,7 +200,7 @@ async function listAll(onProgress?: (count: number) => void): Promise<Deployment
 
 // Returns an error message on failure, or null on success.
 async function deleteDeployment(id: string): Promise<string | null> {
-  const res = await fetch(`${base}/${id}?force=true`, { method: "DELETE", headers });
+  const res = await fetch(`${DEPLOYMENTS_URL}/${id}?force=true`, { method: "DELETE", headers });
   if (!res.ok) return formatHttpError(res, await res.text());
   return null;
 }
