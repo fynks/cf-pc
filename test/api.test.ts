@@ -220,3 +220,211 @@ test("one failed delete does not stop the others", async () => {
     await api.close();
   }
 });
+
+test("prints a friendly 401 for an HTML error body", async () => {
+  const api = await startMockApi((req, res) => {
+    res.writeHead(401, { "content-type": "text/html" });
+    res.end("<html><body>Unauthorized</body></html>");
+  });
+  try {
+    const result = await runCli(["-p", "demo"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Unauthorized/);
+    assert.doesNotMatch(result.stderr, /SyntaxError|at .*cf-pages-cleanup/);
+    assert.equal(api.deletedIds.length, 0);
+  } finally {
+    await api.close();
+  }
+});
+
+test("retries a 500 list response and succeeds", async () => {
+  const items = [deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z")];
+  let listCalls = 0;
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      listCalls++;
+      if (listCalls === 1) json(res, 500, { success: false, errors: [{ message: "temporary" }] });
+      else json(res, 200, { success: true, result: items });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0", "--dry-run"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 0);
+    assert.equal(listCalls, 2);
+    assert.match(result.stdout, /Found 1 deployment/);
+    assert.equal(api.deletedIds.length, 0);
+  } finally {
+    await api.close();
+  }
+});
+
+test("retries a 429 delete that has Retry-After: 0", async () => {
+  const items = [deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z")];
+  let deleteCalls = 0;
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: items });
+      return;
+    }
+    deleteCalls++;
+    if (deleteCalls === 1) {
+      res.writeHead(429, { "content-type": "application/json", "retry-after": "0" });
+      res.end(JSON.stringify({ success: false, errors: [{ message: "slow down" }] }));
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 0);
+    assert.equal(deleteCalls, 2);
+    assert.match(result.stdout, /1 deleted/);
+    assert.deepEqual(api.deletedIds, ["aaaaaaaa-1111", "aaaaaaaa-1111"]);
+  } finally {
+    await api.close();
+  }
+});
+
+test("a network reset is retried without aborting the other deletes", async () => {
+  const ids = ["aaaaaaaa-1111", "bbbbbbbb-1111", "cccccccc-1111"];
+  const items = ids.map((id, i) => deployment(id, "preview", `2026-11-2${7 - i}T10:00:00Z`));
+  let resetAttempts = 0;
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: items });
+      return;
+    }
+    if (req.url?.includes("bbbbbbbb")) {
+      resetAttempts++;
+      req.socket.destroy();
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 1);
+    assert.match(result.stdout, /2 deleted/);
+    assert.match(result.stdout, /1 failed/);
+    assert.equal(resetAttempts, 3);
+    for (const id of ids) assert.ok(api.deletedIds.includes(id), `${id} was not attempted`);
+  } finally {
+    await api.close();
+  }
+});
+
+test("reports a malformed deployment list without a stack", async () => {
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /unexpected response/i);
+    assert.doesNotMatch(result.stderr, /SyntaxError|at .*cf-pages-cleanup/);
+    assert.equal(api.deletedIds.length, 0);
+  } finally {
+    await api.close();
+  }
+});
+
+test("lists deployments across two pages without duplicates", async () => {
+  const all = Array.from({ length: 30 }, (_, i) =>
+    deployment(`id${String(i).padStart(6, "0")}-aaaa`, "preview", new Date(Date.UTC(2026, 10, 27, 0, 0, i)).toISOString()),
+  );
+  let listCalls = 0;
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      listCalls++;
+      const page = Number(new URL(req.url, "http://localhost").searchParams.get("page") ?? "1");
+      json(res, 200, { success: true, result: page === 1 ? all.slice(0, 25) : all.slice(25) });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0", "--dry-run"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 0);
+    assert.equal(listCalls, 2);
+    assert.match(result.stdout, /Found 30 deployments/);
+    const rows = result.stdout.split("\n").filter((line) => line.startsWith("delete"));
+    assert.equal(rows.length, 30);
+    assert.equal(new Set(rows).size, rows.length);
+    assert.equal(new Set(api.deletedIds).size, api.deletedIds.length);
+  } finally {
+    await api.close();
+  }
+});
+
+test("surfaces the API error detail when a 200 response has success false", async () => {
+  let projectCalls = 0;
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      projectCalls++;
+      json(res, 200, { success: false, errors: [{ message: "token lacks pages edit" }] });
+      return;
+    }
+    json(res, 200, {
+      success: true,
+      result: [deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z")],
+    });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /token lacks pages edit/);
+    assert.doesNotMatch(result.stderr, /SyntaxError|at .*cf-pages-cleanup/);
+    assert.equal(projectCalls, 1);
+    assert.equal(api.deletedIds.length, 0);
+  } finally {
+    await api.close();
+  }
+});
+
+test("stops when pagination does not advance", async () => {
+  const same = Array.from({ length: 25 }, (_, i) =>
+    deployment(`id${String(i).padStart(6, "0")}-aaaa`, "preview", new Date(Date.UTC(2026, 10, 27, 0, 0, i)).toISOString()),
+  );
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: same });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /pagination/i);
+    assert.doesNotMatch(result.stderr, /SyntaxError|at .*cf-pages-cleanup/);
+    assert.equal(api.deletedIds.length, 0);
+  } finally {
+    await api.close();
+  }
+});

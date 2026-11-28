@@ -53,12 +53,6 @@ type LiveProduction = {
   reason: "canonical" | "newest-successful" | "newest-production" | "none";
 };
 
-type ApiResponse<T> = {
-  success: boolean;
-  result: T;
-  errors?: { message?: string }[];
-};
-
 const TABLE_HEADER = pad("ID", 8) + "  " + pad("DATE", 10) + "  " + pad("AGE", 4) + "  " + pad("ENV", 11) + "URL";
 const TAG_WIDTH = 7;
 
@@ -75,8 +69,20 @@ function formatDeployment(d: Deployment, now: number): string {
   );
 }
 
-function apiError(errors: ApiResponse<unknown>["errors"]): string {
-  return errors?.map((e) => e.message).filter(Boolean).join("; ") || "unknown error";
+const MAX_ATTEMPTS = 3;
+const RETRY_BASE_MS = 250;
+const REQUEST_TIMEOUT_MS = 30_000;
+const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
+
+class ApiError extends Error {
+  status?: number;
+  hint?: string;
+  constructor(message: string, hint?: string, status?: number) {
+    super(message);
+    this.name = "ApiError";
+    this.hint = hint;
+    this.status = status;
+  }
 }
 
 class UserError extends Error {
@@ -171,8 +177,8 @@ if (!Number.isInteger(JOBS) || JOBS < 1) {
   process.exit(1);
 }
 
-const token = process.env.CF_API_TOKEN;
-const accountId = process.env.CF_ACCOUNT_ID;
+const token = process.env.CF_API_TOKEN?.trim().replace(/^Bearer\s+/i, "");
+const accountId = process.env.CF_ACCOUNT_ID?.trim();
 
 if (!token || !accountId) {
   console.error("Missing CF_API_TOKEN or CF_ACCOUNT_ID env vars.");
@@ -183,38 +189,117 @@ const API_BASE = (process.env.CF_PC_API_BASE ?? "https://api.cloudflare.com/clie
 const PROJECT_URL = `${API_BASE}/accounts/${encodeURIComponent(accountId)}/pages/projects/${encodeURIComponent(PROJECT)}`;
 const DEPLOYMENTS_URL = `${PROJECT_URL}/deployments`;
 
-const headers = {
+const baseHeaders = {
   Authorization: `Bearer ${token}`,
+  Accept: "application/json",
+  "User-Agent": `cf-pc/${pkg.version}`,
 };
 
-function formatHttpError(res: Awaited<ReturnType<typeof fetch>>, text: string): string {
-  let detail = res.statusText;
-  try {
-    const data = JSON.parse(text) as ApiResponse<unknown>;
-    const msg = apiError(data.errors);
-    if (msg !== "unknown error") detail = msg;
-  } catch {
-    // keep status text
-  }
-  if (detail.length > 100) detail = detail.slice(0, 97) + "...";
-  return `${res.status} ${detail}`;
+function cleanText(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
 }
 
-// Temporary wrapper; Task 4 replaces it with retries, timeouts, and ApiError.
-async function apiRequest<T>(url: string): Promise<T> {
-  const res = await fetch(url, { headers });
-  const text = await res.text();
-  if (!res.ok) throw new UserError(formatHttpError(res, text));
-  let data: ApiResponse<T>;
+function apiErrorDetail(body: string): string {
   try {
-    data = JSON.parse(text) as ApiResponse<T>;
+    const data = JSON.parse(body) as { errors?: { message?: string }[] } | null;
+    if (data === null || typeof data !== "object") return "";
+    return (data.errors ?? [])
+      .map((error) => (typeof error?.message === "string" ? error.message : ""))
+      .filter(Boolean)
+      .join("; ");
   } catch {
-    throw new UserError("Cloudflare returned an unexpected response.");
+    return "";
   }
-  if (data === null || typeof data !== "object") {
-    throw new UserError("Cloudflare returned an unexpected response.");
+}
+
+function describeHttpError(status: number, statusText: string, body: string): { message: string; hint?: string } {
+  const detail = cleanText(apiErrorDetail(body) || statusText);
+  const suffix = detail && detail.toLowerCase() !== statusText.toLowerCase() ? `: ${detail}` : "";
+  let message: string;
+  let hint: string | undefined;
+  if (status === 401) {
+    message = `Unauthorized (401)${suffix || ": the API token is invalid or expired"}`;
+    hint = "Check CF_API_TOKEN, then create a token with Pages:Edit permission.";
+  } else if (status === 403) {
+    message = `Forbidden (403)${suffix || ": access denied"}`;
+    hint = "Check that CF_API_TOKEN has Pages:Edit permission for this account.";
+  } else if (status === 404) {
+    message = `Not found (404)${suffix}`;
+  } else if (status === 429) {
+    message = `Rate limited (429)${suffix || ": too many requests"}`;
+    hint = "Wait a moment, then retry.";
+  } else if (status >= 500) {
+    message = `Cloudflare error (${status})${suffix || ": server error"}`;
+    hint = "Retry in a moment; if it persists, check Cloudflare status.";
+  } else {
+    message = `Request failed (${status})${suffix}`;
   }
-  return data.result;
+  return { message: cleanText(message), hint: hint ? cleanText(hint) : undefined };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function retryDelayMs(response: Response, attempt: number): number {
+  const header = response.headers.get("retry-after");
+  if (header) {
+    const seconds = Number(header);
+    if (Number.isFinite(seconds)) return Math.min(seconds * 1000, 10_000);
+    const date = Date.parse(header);
+    if (Number.isFinite(date)) return Math.min(Math.max(date - Date.now(), 0), 10_000);
+  }
+  return RETRY_BASE_MS * 2 ** (attempt - 1);
+}
+
+async function apiRequest<T>(url: string, init: RequestInit = {}): Promise<T> {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...init,
+        headers: { ...baseHeaders, ...init.headers },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch {
+      if (attempt < MAX_ATTEMPTS) {
+        if (process.env.CF_PC_DEBUG === "1") console.error(dim("Retrying after a network error..."));
+        await sleep(RETRY_BASE_MS * 2 ** (attempt - 1));
+        continue;
+      }
+      throw new ApiError(
+        "Could not reach the Cloudflare API.",
+        "Check your network or proxy, then retry.",
+      );
+    }
+    const text = await response.text();
+    if (response.ok) {
+      let data: unknown;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new ApiError(`Cloudflare returned an unexpected response (HTTP ${response.status}).`);
+      }
+      if (data === null || typeof data !== "object") {
+        throw new ApiError(`Cloudflare returned an unexpected response (HTTP ${response.status}).`);
+      }
+      const envelope = data as { success?: boolean; result?: T; errors?: { message?: string }[] };
+      if (envelope.success === false) {
+        throw new ApiError(describeHttpError(response.status, response.statusText, text).message);
+      }
+      return envelope.result as T;
+    }
+    if (RETRYABLE_STATUS.has(response.status) && attempt < MAX_ATTEMPTS) {
+      if (process.env.CF_PC_DEBUG === "1") {
+        console.error(dim(`Retrying after HTTP ${response.status}...`));
+      }
+      await sleep(retryDelayMs(response, attempt));
+      continue;
+    }
+    const described = describeHttpError(response.status, response.statusText, text);
+    throw new ApiError(described.message, described.hint, response.status);
+  }
+  throw new ApiError("Request failed after retries.");
 }
 
 async function getProject(): Promise<Project> {
@@ -223,9 +308,10 @@ async function getProject(): Promise<Project> {
     data = await apiRequest<Project>(PROJECT_URL);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    const apiHint = error instanceof ApiError && error.hint ? `${error.hint} ` : "";
     throw new UserError(
       `Could not read project metadata: ${message}`,
-      "The live production deployment cannot be determined, so nothing was deleted.",
+      `${apiHint}The live production deployment cannot be determined, so nothing was deleted.`,
     );
   }
   if (data === null || typeof data !== "object") {
@@ -249,23 +335,28 @@ function selectLiveProduction(project: Project, deployments: Deployment[]): Live
 }
 
 async function listAll(onProgress?: (count: number) => void): Promise<Deployment[]> {
-  const all: Deployment[] = [];
+  const seen = new Map<string, Deployment>();
   let page = 1;
   while (true) {
-    const res = await fetch(`${DEPLOYMENTS_URL}?page=${page}&per_page=25`, { headers });
-    const data: ApiResponse<Deployment[]> = await res.json();
-    if (res.status === 401) {
-      throw new Error("Unauthorized (401): the API token is invalid or expired. Create a new token with Pages:Edit permission.");
+    const result = await apiRequest<Deployment[]>(`${DEPLOYMENTS_URL}?page=${page}&per_page=25`);
+    if (!Array.isArray(result)) {
+      throw new UserError("Cloudflare returned an unexpected response: the deployment list is not an array.");
     }
-    if (!res.ok || !data.success) {
-      throw new Error(`List failed: ${res.status} ${apiError(data.errors)}`);
+    let added = 0;
+    for (const deployment of result) {
+      if (deployment && typeof deployment.id === "string" && !seen.has(deployment.id)) {
+        seen.set(deployment.id, deployment);
+        added++;
+      }
     }
-    all.push(...data.result);
-    onProgress?.(all.length);
-    if (data.result.length < 25) break;
+    onProgress?.(seen.size);
+    if (result.length > 0 && added === 0) {
+      throw new UserError("Pagination did not advance: Cloudflare returned the same deployments again.");
+    }
+    if (result.length < 25) break;
     page++;
   }
-  return all;
+  return [...seen.values()];
 }
 
 type DeleteOutcome =
@@ -274,11 +365,14 @@ type DeleteOutcome =
   | { status: "failed"; error: string };
 
 async function deleteDeployment(id: string): Promise<DeleteOutcome> {
-  const res = await fetch(`${DEPLOYMENTS_URL}/${id}?force=true`, { method: "DELETE", headers });
-  const text = await res.text();
-  if (res.status === 404) return { status: "already-gone" };
-  if (res.ok) return { status: "deleted" };
-  return { status: "failed", error: formatHttpError(res, text) };
+  try {
+    await apiRequest<unknown>(`${DEPLOYMENTS_URL}/${encodeURIComponent(id)}?force=true`, { method: "DELETE" });
+    return { status: "deleted" };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return { status: "already-gone" };
+    const message = error instanceof Error ? error.message : String(error);
+    return { status: "failed", error: message };
+  }
 }
 
 async function deleteAll(
@@ -307,8 +401,11 @@ async function deleteAll(
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(JOBS, total) }, worker));
-  progress.stop();
+  try {
+    await Promise.all(Array.from({ length: Math.min(JOBS, total) }, worker));
+  } finally {
+    progress.stop();
+  }
   return { deleted, alreadyGone, failures };
 }
 
@@ -393,7 +490,11 @@ async function main() {
   if (failures.length) process.exitCode = 1;
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
+main().catch((err: unknown) => {
+  const error = err instanceof Error ? err : new Error(String(err));
+  const hint = err instanceof UserError || err instanceof ApiError ? err.hint : undefined;
+  console.error(red(`✘ ${error.message}`));
+  if (hint) console.error(`  ${hint}`);
+  if (process.env.CF_PC_DEBUG === "1") console.error(error.stack);
+  process.exitCode = 1;
 });
