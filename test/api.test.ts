@@ -157,3 +157,66 @@ test("warns when protecting the newest production without a successful build", a
     await api.close();
   }
 });
+
+test("counts a 404 delete as already gone", async () => {
+  const items = [
+    deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z"),
+    deployment("bbbbbbbb-1111", "preview", "2026-11-26T10:00:00Z"),
+  ];
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: items });
+      return;
+    }
+    if (req.method === "DELETE" && req.url?.includes("aaaaaaaa")) {
+      json(res, 404, { success: false, errors: [{ message: "not found" }] });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /1 deleted/);
+    assert.match(result.stdout, /1 already gone/);
+  } finally {
+    await api.close();
+  }
+});
+
+test("one failed delete does not stop the others", async () => {
+  const items = [
+    deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z"),
+    deployment("bbbbbbbb-1111", "preview", "2026-11-26T10:00:00Z"),
+    deployment("cccccccc-1111", "preview", "2026-11-25T10:00:00Z"),
+  ];
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: items });
+      return;
+    }
+    if (req.method === "DELETE" && req.url?.includes("aaaaaaaa")) {
+      json(res, 400, { success: false, errors: [{ message: "bad request" }] });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 1);
+    assert.equal(api.deletedIds.length, 3);
+    assert.match(result.stdout, /2 deleted/);
+    assert.match(result.stdout, /1 failed/);
+    assert.match(result.stderr, /aaaaaaaa/);
+  } finally {
+    await api.close();
+  }
+});

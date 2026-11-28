@@ -268,36 +268,48 @@ async function listAll(onProgress?: (count: number) => void): Promise<Deployment
   return all;
 }
 
-// Returns an error message on failure, or null on success.
-async function deleteDeployment(id: string): Promise<string | null> {
+type DeleteOutcome =
+  | { status: "deleted" }
+  | { status: "already-gone" }
+  | { status: "failed"; error: string };
+
+async function deleteDeployment(id: string): Promise<DeleteOutcome> {
   const res = await fetch(`${DEPLOYMENTS_URL}/${id}?force=true`, { method: "DELETE", headers });
-  if (!res.ok) return formatHttpError(res, await res.text());
-  return null;
+  const text = await res.text();
+  if (res.status === 404) return { status: "already-gone" };
+  if (res.ok) return { status: "deleted" };
+  return { status: "failed", error: formatHttpError(res, text) };
 }
 
-async function deleteAll(deployments: Deployment[]): Promise<{ deleted: number; failures: string[] }> {
+async function deleteAll(
+  deployments: Deployment[],
+): Promise<{ deleted: number; alreadyGone: number; failures: { id: string; error: string }[] }> {
   const total = deployments.length;
-  const failures: string[] = [];
+  const failures: { id: string; error: string }[] = [];
   let index = 0;
   let deleted = 0;
+  let alreadyGone = 0;
   const progress = spinner(`Deleting ${deleted}/${total}`);
 
   async function worker() {
     while (index < total) {
       const d = deployments[index++];
-      const error = await deleteDeployment(d.id);
-      if (error) {
-        failures.push(`${pad(d.id.slice(0, 8), 8)}  ${error}`);
-      } else {
-        deleted++;
+      let outcome: DeleteOutcome;
+      try {
+        outcome = await deleteDeployment(d.id);
+      } catch (error) {
+        outcome = { status: "failed", error: error instanceof Error ? error.message : String(error) };
       }
-      progress.update(`Deleting ${deleted + failures.length}/${total}`);
+      if (outcome.status === "deleted") deleted++;
+      else if (outcome.status === "already-gone") alreadyGone++;
+      else failures.push({ id: d.id, error: outcome.error });
+      progress.update(`Deleting ${deleted + alreadyGone + failures.length}/${total}`);
     }
   }
 
   await Promise.all(Array.from({ length: Math.min(JOBS, total) }, worker));
   progress.stop();
-  return { deleted, failures };
+  return { deleted, alreadyGone, failures };
 }
 
 async function main() {
@@ -366,18 +378,18 @@ async function main() {
     return;
   }
 
-  const { deleted, failures } = await deleteAll(toDelete);
+  const { deleted, alreadyGone, failures } = await deleteAll(toDelete);
 
   if (failures.length) {
     console.error(red(`✘ ${failures.length} failed:`));
-    for (const f of failures) console.error("  " + red(f));
+    for (const f of failures) console.error("  " + red(`${pad(f.id.slice(0, 8), 8)}  ${f.error}`));
   }
 
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
-  const summary = [green(`${deleted} deleted`), failures.length ? red(`${failures.length} failed`) : null]
-    .filter(Boolean)
-    .join(", ");
-  console.log(`${green("✔")} ${summary} in ${dim(`${seconds}s`)}`);
+  const parts = [`${deleted} deleted`];
+  if (alreadyGone) parts.push(`${alreadyGone} already gone`);
+  if (failures.length) parts.push(`${failures.length} failed`);
+  console.log(`${green("✔")} ${parts.join(", ")} in ${dim(`${seconds}s`)}`);
   if (failures.length) process.exitCode = 1;
 }
 
