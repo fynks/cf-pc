@@ -4,11 +4,12 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import pkg from "../package.json" with { type: "json" };
+import { NODE } from "./helpers.ts";
 
 const CLI = fileURLToPath(new URL("../dist/cf-pc.js", import.meta.url));
 
 function run(args: string[]) {
-  return spawnSync(process.execPath, [CLI, ...args], {
+  return spawnSync(NODE, [CLI, ...args], {
     encoding: "utf8",
     env: { ...process.env, CF_API_TOKEN: "", CF_ACCOUNT_ID: "" },
   });

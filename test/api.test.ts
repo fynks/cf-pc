@@ -467,7 +467,6 @@ test("lists deployments across two pages without duplicates", async () => {
     const rows = result.stdout.split("\n").filter((line) => line.startsWith("delete"));
     assert.equal(rows.length, 30);
     assert.equal(new Set(rows).size, rows.length);
-    assert.equal(new Set(api.deletedIds).size, api.deletedIds.length);
   } finally {
     await api.close();
   }

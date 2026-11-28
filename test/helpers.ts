@@ -4,11 +4,15 @@ import { fileURLToPath } from "node:url";
 
 const CLI = fileURLToPath(new URL("../cf-pages-cleanup.ts", import.meta.url));
 
+// The CLI is a Node 26 program. Under `bun test`, process.execPath is Bun,
+// so spawn Node explicitly to keep the tests exercising the real runtime.
+export const NODE = (process.versions as Record<string, string | undefined>).bun ? "node" : process.execPath;
+
 export type CliResult = { code: number | null; stdout: string; stderr: string };
 
 export function runCli(args: string[], env: Record<string, string> = {}): Promise<CliResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, ...args], {
+    const child = spawn(NODE, [CLI, ...args], {
       env: {
         ...process.env,
         CF_API_TOKEN: "test-token",

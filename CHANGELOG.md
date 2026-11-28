@@ -19,6 +19,7 @@ All notable changes to `cf-pc` are documented in this file.
 - The dry-run table is aligned, the banner uses the `cf-pc` name, and singular/plural output is correct.
 - Spinner animation is shown only on a TTY; piped output is plain text with no carriage returns or ANSI escapes.
 - Version is now 0.2.0. Node 26+ remains required.
+- Tests run with `bun test` and the source is type-checked with `bun check`.
 
 ### Fixed
 

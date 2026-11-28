@@ -505,14 +505,14 @@ async function main() {
   // Never delete the deployment actually serving production, even when a
   // rollback has made it older than the newest production deployment.
   const live = selectLiveProduction(project, deployments);
-  if (live.deployment) keepIds.add(live.deployment.id);
+  if (live.reason !== "none") keepIds.add(live.deployment.id);
   if (KEEP_PRODUCTION) {
     for (const d of deployments) {
       if (d.environment === "production") keepIds.add(d.id);
     }
   }
 
-  if (live.deployment) {
+  if (live.reason !== "none") {
     const id = live.deployment.short_id ?? live.deployment.id.slice(0, 8);
     console.log(`Live production: ${id} (kept — ${liveProductionSource(live.reason)})`);
   } else {
