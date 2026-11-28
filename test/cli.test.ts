@@ -23,6 +23,7 @@ test("--help prints cf-pc usage and exits 0", () => {
   const result = run(["--help"]);
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Usage: cf-pc/);
+  assert.match(result.stdout, /--keep-production/);
   assert.doesNotMatch(result.stdout, /\x1b\[/);
 });
 

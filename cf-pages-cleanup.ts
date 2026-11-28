@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import pkg from "./package.json" with { type: "json" };
 
 const DEFAULT_JOBS = 5;
-const USAGE = "Usage: cf-pc -p <project> [-k keep] [-j jobs] [-h] [--dry-run] [--version]";
+const USAGE = "Usage: cf-pc -p <project> [-k keep] [-j jobs] [--keep-production] [--dry-run] [-h] [--version]";
 
 const IS_TTY = process.stdout.isTTY === true;
 const NO_COLOR = "NO_COLOR" in process.env;
@@ -163,6 +163,7 @@ function parseCli() {
         keep: { type: "string", short: "k", default: "5" },
         jobs: { type: "string", short: "j", default: String(DEFAULT_JOBS) },
         "dry-run": { type: "boolean", default: false },
+        "keep-production": { type: "boolean", default: false },
         version: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -182,6 +183,7 @@ if (args.help) {
   console.log("  -k, --keep <count>     deployments to keep (default 5)");
   console.log("  -j, --jobs <count>     concurrent deletions (default 5)");
   console.log("      --dry-run          list what would be deleted");
+  console.log("      --keep-production  never delete production deployments");
   console.log("      --version          print the version");
   console.log("  -h, --help             show this help");
   process.exit(0);
@@ -208,6 +210,7 @@ const KEEP = Number(keepArg);
 
 const JOBS = Number(args.jobs ?? DEFAULT_JOBS);
 const DRY_RUN = args["dry-run"] ?? false;
+const KEEP_PRODUCTION = args["keep-production"] ?? false;
 
 if (!Number.isInteger(JOBS) || JOBS < 1) {
   console.error("Jobs must be a positive integer.");
@@ -450,9 +453,10 @@ async function main() {
   const started = performance.now();
 
   const mode = DRY_RUN ? yellow("dry run") : green("live");
+  const keepProduction = KEEP_PRODUCTION ? "  ·  keep production" : "";
   console.log(
     bold(`cf-pc ${pkg.version}`) +
-      dim(`  ·  project ${PROJECT}  ·  keep last ${KEEP}  ·  jobs ${JOBS}  ·  ${mode}`)
+      dim(`  ·  project ${PROJECT}  ·  keep last ${KEEP}  ·  jobs ${JOBS}  ·  ${mode}${keepProduction}`)
   );
 
   const fetching = spinner("Fetching deployments…");
@@ -479,6 +483,11 @@ async function main() {
   // rollback has made it older than the newest production deployment.
   const live = selectLiveProduction(project, deployments);
   if (live.deployment) keepIds.add(live.deployment.id);
+  if (KEEP_PRODUCTION) {
+    for (const d of deployments) {
+      if (d.environment === "production") keepIds.add(d.id);
+    }
+  }
 
   if (live.deployment) {
     const id = live.deployment.short_id ?? live.deployment.id.slice(0, 8);
@@ -491,6 +500,7 @@ async function main() {
   } else {
     console.log(yellow("No live production deployment found; nothing is protected."));
   }
+  if (KEEP_PRODUCTION) console.log("All production deployments are kept.");
 
   const now = Date.now();
   const toDelete = deployments.filter((d) => !keepIds.has(d.id));

@@ -55,6 +55,68 @@ test("keeps the canonical production deployment when a newer production exists",
   }
 });
 
+test("--keep-production protects every production deployment", async () => {
+  const production = [
+    deployment("cccccccc-1111", "production", "2026-11-20T10:00:00Z"),
+    deployment("bbbbbbbb-1111", "production", "2026-11-26T10:00:00Z"),
+  ];
+  const previews = [
+    deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z"),
+    deployment("dddddddd-1111", "preview", "2026-11-24T10:00:00Z"),
+  ];
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, { success: true, result: [...previews, ...production] });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0", "--keep-production"], { CF_PC_API_BASE: api.baseUrl });
+    assert.equal(result.code, 0);
+    assert.equal(api.deletedIds.filter((id) => id.includes("cccccccc") || id.includes("bbbbbbbb")).length, 0);
+    assert.equal(api.deletedIds.filter((id) => id.includes("aaaaaaaa") || id.includes("dddddddd")).length, 2);
+  } finally {
+    await api.close();
+  }
+});
+
+test("--dry-run --keep-production reports that production is kept", async () => {
+  const api = await startMockApi((req, res) => {
+    if (req.method === "GET" && req.url === projectUrl) {
+      json(res, 200, { success: true, result: { name: "demo", canonical_deployment: null } });
+      return;
+    }
+    if (req.method === "GET" && req.url?.startsWith(`${projectUrl}/deployments`)) {
+      json(res, 200, {
+        success: true,
+        result: [
+          deployment("aaaaaaaa-1111", "preview", "2026-11-27T10:00:00Z"),
+          deployment("bbbbbbbb-1111", "production", "2026-11-26T10:00:00Z"),
+        ],
+      });
+      return;
+    }
+    json(res, 200, { success: true, result: null });
+  });
+  try {
+    const result = await runCli(["-p", "demo", "-k", "0", "--dry-run", "--keep-production"], {
+      CF_PC_API_BASE: api.baseUrl,
+    });
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /keep production/);
+    assert.match(result.stdout, /All production deployments are kept\./);
+    assert.doesNotMatch(result.stdout, /\x1b\[|\r/);
+    assert.equal(api.deletedIds.length, 0);
+  } finally {
+    await api.close();
+  }
+});
+
 test("aborts before deleting when project metadata cannot be read", async () => {
   const api = await startMockApi((req, res) => {
     if (req.method === "GET" && req.url === projectUrl) {
