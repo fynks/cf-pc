@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to `cf-pc` are documented in this file.
+
+## [0.2.0] - 2026-11-28
+
+### Added
+
+- `--keep-production` protects every production deployment from deletion.
+- `CF_PC_API_BASE` overrides the API origin, used by the test harness and useful with a proxy.
+- `CF_PC_DEBUG=1` prints stack traces and retry notices.
+- Safety, Output, and Advanced sections in `README.md`, plus a GitHub Actions CI workflow.
+- A mock HTTP server and integration tests that drive the real CLI and assert its output and exit codes.
+
+### Changed
+
+- `--help` now lists examples and environment variables.
+- `prepack` runs both the test suite and the dist smoke tests before packing.
+- The dry-run table is aligned, the banner uses the `cf-pc` name, and singular/plural output is correct.
+- Spinner animation is shown only on a TTY; piped output is plain text with no carriage returns or ANSI escapes.
+- Version is now 0.2.0. Node 26+ remains required.
+
+### Fixed
+
+- The live production deployment is read from the project's `canonical_deployment`, so a rollback is respected. Output states whether it came from canonical metadata or a fallback.
+- A project metadata read failure aborts before any DELETE request.
+- A 404 on delete counts as "already gone" instead of failing the run.
+- One failed or network-reset delete no longer aborts the remaining deletes; failures are reported and set exit code 1.
+- Requests have a 30-second timeout, retry transient failures with `Retry-After` support, and print one-line friendly errors instead of stack traces for HTML or malformed responses.
+- Paginated listings deduplicate deployment IDs and stop if the API ignores `page`.
+- Invalid dates no longer produce `NaN` ages, and summary icons reflect the outcome (success, partial, or total failure).
