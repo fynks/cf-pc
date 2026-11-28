@@ -120,9 +120,14 @@ The project name is always required.
 
 ## Publishing (maintainer)
 
+Pushing a `v*` tag runs `.github/workflows/publish.yml`, which publishes to npm with GitHub Actions OIDC trusted publishing. No npm token or local 2FA is needed.
+
+For a release: bump `version` in `package.json`, add the matching changelog entry, commit, then tag and push:
+
 ```bash
-npm pack --dry-run   # confirm the tarball contents
-npm publish          # needs npm login (2FA)
+npm pack --dry-run                 # confirm the tarball contents
+git tag -a v0.2.1 -m "cf-pc 0.2.1"
+git push origin v0.2.1
 ```
 
-For future releases, bump `version` in `package.json` and run `npm publish` again.
+The workflow verifies the tag matches `package.json`, then runs the typecheck, tests, dist build, and publish.
