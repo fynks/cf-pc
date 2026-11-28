@@ -186,6 +186,19 @@ if (args.help) {
   console.log("      --keep-production  never delete production deployments");
   console.log("      --version          print the version");
   console.log("  -h, --help             show this help");
+  console.log("");
+  console.log("Examples:");
+  console.log("  cf-pc -p my-project --dry-run");
+  console.log("  cf-pc -p my-project -k 10");
+  console.log("  cf-pc -p my-project -k 5 --keep-production");
+  console.log("");
+  console.log("Environment:");
+  console.log("  CF_API_TOKEN       Cloudflare API token with Pages:Edit");
+  console.log("  CF_ACCOUNT_ID      Cloudflare account ID");
+  console.log("  NO_COLOR           disable color when set");
+  console.log("  FORCE_COLOR        force color when set to a value other than 0");
+  console.log("  CF_PC_API_BASE     override the API origin (advanced)");
+  console.log("  CF_PC_DEBUG=1      print stack traces and retry notices");
   process.exit(0);
 }
 

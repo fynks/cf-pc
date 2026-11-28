@@ -1,7 +1,7 @@
 {
   "name": "cf-pc",
-  "version": "0.1.0",
-  "description": "Delete old Cloudflare Pages deployments, keeping the newest N",
+  "version": "0.2.0",
+  "description": "Delete old Cloudflare Pages deployments, keeping the newest N and the live production deployment",
   "type": "module",
   "bin": {
     "cf-pc": "dist/cf-pc.js"
@@ -17,7 +17,7 @@
     "build": "bun build ./cf-pages-cleanup.ts --target=node --outfile=dist/cf-pc.js",
     "test": "node --test test/cli.test.ts test/api.test.ts",
     "test:dist": "npm run build && node --test test/dist.test.ts",
-    "prepack": "npm run test:dist"
+    "prepack": "npm test && npm run test:dist"
   },
   "repository": {
     "type": "git",

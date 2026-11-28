@@ -24,6 +24,8 @@ test("--help prints cf-pc usage and exits 0", () => {
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Usage: cf-pc/);
   assert.match(result.stdout, /--keep-production/);
+  assert.match(result.stdout, /Examples:/);
+  assert.match(result.stdout, /CF_PC_API_BASE/);
   assert.doesNotMatch(result.stdout, /\x1b\[/);
 });
 

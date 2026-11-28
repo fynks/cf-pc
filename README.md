@@ -1,6 +1,6 @@
 # cf-pc
 
-Deletes old Cloudflare Pages deployments for a project, keeping only the N most recent.
+Deletes old Cloudflare Pages deployments for a project, keeping the newest N and the live production deployment.
 
 ## Install
 
@@ -14,7 +14,7 @@ or, with Bun:
 bun add -g cf-pc
 ```
 
-Requires Node 26+ or Bun. The published `cf-pc` command is compiled JavaScript, so installing needs no build tools or Bun; Bun is only needed to build from source.
+The published `cf-pc` command is plain JavaScript and requires Node 26 or newer. Node 26 is also the runtime for the TypeScript source and the tests. Bun is only needed to build from source.
 
 ## Credentials
 
@@ -41,6 +41,9 @@ cf-pc -p awesome-android-root --dry-run
 # Delete, keeping the 10 newest, with 5 parallel jobs
 cf-pc -p awesome-android-root -k 10 -j 5
 
+# Keep every production deployment, delete only old previews
+cf-pc -p awesome-android-root -k 5 --keep-production
+
 # Print the installed version
 cf-pc --version
 
@@ -58,22 +61,47 @@ The project name is always required.
 | `-k, --keep <count>` | deployments to keep (default `5`; `0` deletes all but the live production deployment) |
 | `-j, --jobs <count>` | concurrent deletions (default `5`) |
 | `--dry-run` | list what would be deleted without deleting |
+| `--keep-production` | never delete production deployments |
 | `--version` | print the version |
 | `-h, --help` | show help |
+
+`--keep` still counts all deployments, including production ones. `--keep-production` protects every production deployment in addition to the newest N.
+
+## Safety
+
+- The live production deployment is always kept. It is read from the project's `canonical_deployment`, so a rollback is respected.
+- Run `--dry-run` first.
+- Old production deployments are still deleted unless `--keep-production` is passed.
+- A 404 on delete means the deployment is already gone and is not a failure.
+- A project metadata read failure aborts before deleting anything.
+
+## Output
+
+- TTY output has colors and a spinner.
+- Piped output is plain and has no carriage returns.
+- `NO_COLOR` disables color; `FORCE_COLOR=1` forces color.
+- Exit codes: 0 success or nothing to delete, 1 usage, API, or partial failure.
+
+## Advanced
+
+- `CF_PC_API_BASE` overrides the API origin for tests or a proxy.
+- `CF_PC_DEBUG=1` prints stack traces and retry notices.
 
 ## Behavior notes
 
 - The newest N deployments are kept, plus the live production deployment, which is never deleted even if it falls outside the newest N.
 - Deletion uses `force=true`, so it also removes preview deployments with active aliases (e.g. branch URLs pointing at them).
 - The script paginates through all deployments before deciding what to delete, so it works regardless of how many exist.
-- Output is colored when attached to a terminal; piped output (CI, logs) is plain. Set `NO_COLOR` to disable colors explicitly.
 
 ## Troubleshooting
 
-- `Missing CF_API_TOKEN or CF_ACCOUNT_ID env vars.` - the env vars aren't set in your current shell session.
-- `401` errors - the API token is invalid or expired.
-- `403` errors - the token lacks **Pages: Edit** permission or the Account ID is wrong.
-- `404` on list - check the `-p` project name matches exactly what's in the Cloudflare dashboard.
+- `Missing CF_API_TOKEN or CF_ACCOUNT_ID env vars.` - set both variables in the current shell session.
+- `Unauthorized (401)` - the token is invalid or expired. Check `CF_API_TOKEN`, then create a token with Pages:Edit permission.
+- `Forbidden (403)` - the token lacks Pages:Edit permission or the Account ID is wrong.
+- `Not found (404)` on list - check that `-p` matches the project name in the Cloudflare dashboard exactly. On delete, a 404 is reported as already gone and does not fail the run.
+- `Rate limited (429)` - the tool retries up to three times with backoff and honors `Retry-After`. If it persists, wait and retry.
+- `Could not reach the Cloudflare API.` - check your network or proxy, then retry. The tool retries transient network errors before reporting this.
+- `Could not read project metadata: ...` - the live production deployment could not be determined, so nothing was deleted. Check credentials and the project name.
 
 ## Publishing (maintainer)
 
