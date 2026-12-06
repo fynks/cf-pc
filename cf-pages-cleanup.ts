@@ -3,7 +3,7 @@
 // Credentials: CF_API_TOKEN and CF_ACCOUNT_ID env vars, or the desktop keyring.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, readSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { parseArgs } from "node:util";
 import pkg from "./package.json" with { type: "json" };
 
@@ -180,16 +180,20 @@ function keyringClear(key: KeyringKey): boolean {
 
 function promptVisible(question: string): string {
   process.stdout.write(question);
-  const bytes: Buffer[] = [];
-  const byte = Buffer.alloc(1);
-  while (true) {
-    let read: number;
-    try { read = readSync(0, byte, 0, 1, null); } catch { break; }
-    if (read === 0 || byte[0] === 0x0a) break;
-    if (byte[0] === 0x0d) continue;
-    bytes.push(Buffer.from(byte));
+  const fd = openSync("/dev/tty", "r");
+  try {
+    const bytes: Buffer[] = [];
+    const byte = Buffer.alloc(1);
+    while (true) {
+      const read = readSync(fd, byte, 0, 1, null);
+      if (read === 0 || byte[0] === 0x0a) break;
+      if (byte[0] === 0x0d) continue;
+      bytes.push(Buffer.from(byte));
+    }
+    return Buffer.concat(bytes).toString("utf8");
+  } finally {
+    closeSync(fd);
   }
-  return Buffer.concat(bytes).toString("utf8");
 }
 
 function runAuth(clear: boolean): void {
