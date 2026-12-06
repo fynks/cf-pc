@@ -2,7 +2,7 @@
 
 All notable changes to `cf-pc` are documented in this file.
 
-## [Unreleased]
+## [0.2.2] - 2026-12-06
 
 ### Added
 
