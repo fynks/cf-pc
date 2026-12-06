@@ -1,7 +1,7 @@
 # cf-pc: keyring-backed credentials
 
 Date: 2026-12-06
-Status: proposed
+Status: implemented
 
 ## Intent
 

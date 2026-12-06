@@ -15,7 +15,7 @@
   },
   "scripts": {
     "build": "bun build ./cf-pages-cleanup.ts --target=node --outfile=dist/cf-pc.js",
-    "test": "bun test test/cli.test.ts test/api.test.ts",
+    "test": "bun test test/cli.test.ts test/api.test.ts test/keyring.test.ts",
     "test:dist": "npm run build && bun test test/dist.test.ts",
     "check": "bun check",
     "prepack": "npm test && npm run test:dist && npm run check"

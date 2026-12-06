@@ -10,7 +10,7 @@ const CLI = fileURLToPath(new URL("../cf-pages-cleanup.ts", import.meta.url));
 function run(args: string[]) {
   return spawnSync(NODE, [CLI, ...args], {
     encoding: "utf8",
-    env: { ...process.env, CF_API_TOKEN: "", CF_ACCOUNT_ID: "" },
+    env: { ...process.env, CF_API_TOKEN: "", CF_ACCOUNT_ID: "", CF_PC_NO_KEYRING: "1" },
   });
 }
 
@@ -27,6 +27,8 @@ test("--help prints cf-pc usage and exits 0", () => {
   assert.match(result.stdout, /--keep-production/);
   assert.match(result.stdout, /Examples:/);
   assert.match(result.stdout, /CF_PC_API_BASE/);
+  assert.match(result.stdout, /CF_PC_NO_KEYRING/);
+  assert.match(result.stdout, /cf-pc auth/);
   assert.doesNotMatch(result.stdout, /\x1b\[/);
 });
 
@@ -46,13 +48,13 @@ test("blank project is a usage error", () => {
 test("valid arguments reach the credentials check", () => {
   const result = run(["-p", "demo"]);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /Missing CF_API_TOKEN or CF_ACCOUNT_ID/);
+  assert.match(result.stderr, /Missing Cloudflare credentials/);
 });
 
 test("keep accepts zero", () => {
   const result = run(["-p", "demo", "--keep=0"]);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /Missing CF_API_TOKEN or CF_ACCOUNT_ID/);
+  assert.match(result.stderr, /Missing Cloudflare credentials/);
 });
 
 test("non-integer keep is rejected", () => {

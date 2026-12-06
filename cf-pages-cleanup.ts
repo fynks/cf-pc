@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Deletes all Cloudflare Pages deployments for a project except the N most recent.
-// Requires: CF_API_TOKEN, CF_ACCOUNT_ID env vars.
+// Credentials: CF_API_TOKEN and CF_ACCOUNT_ID env vars, or the desktop keyring.
 
+import { spawnSync } from "node:child_process";
+import { readFileSync, readSync } from "node:fs";
 import { parseArgs } from "node:util";
 import pkg from "./package.json" with { type: "json" };
 
 const DEFAULT_JOBS = 5;
-const USAGE = "Usage: cf-pc -p <project> [-k keep] [-j jobs] [--keep-production] [--dry-run] [-h] [--version]";
+const USAGE = "Usage: cf-pc -p <project> [-k keep] [-j jobs] [--keep-production] [--dry-run] [-h] [--version]\n       cf-pc auth [--clear]";
 
 const IS_TTY = process.stdout.isTTY === true;
 const NO_COLOR = "NO_COLOR" in process.env;
@@ -139,6 +141,100 @@ class UserError extends Error {
   }
 }
 
+type KeyringKey = "api-token" | "account-id";
+const KEYRING_SERVICE = "cf-pc";
+const SECRET_TOOL = process.env.CF_PC_SECRET_TOOL ?? "secret-tool";
+const SECRET_TOOL_HINT =
+  "Install secret-tool (libsecret-tools on Debian/Arch, libsecret on Fedora), or set CF_API_TOKEN and CF_ACCOUNT_ID.";
+const KEYRING_LABELS: Record<KeyringKey, string> = {
+  "api-token": "cf-pc Cloudflare API token",
+  "account-id": "cf-pc Cloudflare account ID",
+};
+
+function keyringLookup(key: KeyringKey): string | undefined {
+  if (process.env.CF_PC_NO_KEYRING === "1") return undefined;
+  const result = spawnSync(SECRET_TOOL, ["lookup", "service", KEYRING_SERVICE, "key", key], { encoding: "utf8" });
+  if (result.error) {
+    if ((result.error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new UserError("secret-tool was not found.", SECRET_TOOL_HINT);
+    }
+    throw new UserError(`Could not query the keyring: ${result.error.message}`, SECRET_TOOL_HINT);
+  }
+  if (result.status !== 0) return undefined;
+  const value = result.stdout.trim();
+  return value ? value : undefined;
+}
+
+function keyringStore(key: KeyringKey, value: string): boolean {
+  const result = spawnSync(SECRET_TOOL, ["store", `--label=${KEYRING_LABELS[key]}`, "service", KEYRING_SERVICE, "key", key], {
+    input: value,
+    stdio: ["pipe", "ignore", "inherit"],
+  });
+  return result.status === 0;
+}
+
+function keyringClear(key: KeyringKey): boolean {
+  const result = spawnSync(SECRET_TOOL, ["clear", "service", KEYRING_SERVICE, "key", key], { stdio: "ignore" });
+  return result.status === 0;
+}
+
+function promptVisible(question: string): string {
+  process.stdout.write(question);
+  const bytes: Buffer[] = [];
+  const byte = Buffer.alloc(1);
+  while (true) {
+    let read: number;
+    try { read = readSync(0, byte, 0, 1, null); } catch { break; }
+    if (read === 0 || byte[0] === 0x0a) break;
+    if (byte[0] === 0x0d) continue;
+    bytes.push(Buffer.from(byte));
+  }
+  return Buffer.concat(bytes).toString("utf8");
+}
+
+function runAuth(clear: boolean): void {
+  const probe = spawnSync(SECRET_TOOL, [], { stdio: "ignore" });
+  if (probe.error && (probe.error as NodeJS.ErrnoException).code === "ENOENT") {
+    throw new UserError("secret-tool was not found.", SECRET_TOOL_HINT);
+  }
+
+  if (clear) {
+    const removedToken = keyringClear("api-token");
+    const removedAccount = keyringClear("account-id");
+    console.log(removedToken || removedAccount ? "Removed cf-pc credentials from the keyring." : "No cf-pc credentials found in the keyring.");
+    return;
+  }
+
+  if (process.stdin.isTTY) {
+    const accountId = promptVisible("Cloudflare account ID: ").trim();
+    if (!accountId) throw new UserError("Account ID cannot be empty.");
+    if (!keyringStore("account-id", accountId)) throw new UserError("Could not store the account ID in the keyring.");
+    process.stdout.write("Cloudflare API token (input hidden): ");
+    const result = spawnSync(SECRET_TOOL, ["store", `--label=${KEYRING_LABELS["api-token"]}`, "service", KEYRING_SERVICE, "key", "api-token"], { stdio: "inherit" });
+    if (result.status !== 0) throw new UserError("Could not store the API token in the keyring.");
+    console.log("Stored cf-pc credentials in the keyring.");
+    return;
+  }
+
+  const lines = readFileSync(0, "utf8").split(/\r?\n/);
+  const accountId = (lines[0] ?? "").trim();
+  const token = (lines[1] ?? "").trim();
+  if (!accountId || !token) {
+    throw new UserError("cf-pc auth needs an account ID and API token, one per line, when stdin is not a TTY.");
+  }
+  if (!keyringStore("account-id", accountId)) throw new UserError("Could not store the account ID in the keyring.");
+  if (!keyringStore("api-token", token)) throw new UserError("Could not store the API token in the keyring.");
+  console.log("Stored cf-pc credentials in the keyring.");
+}
+
+function reportError(err: unknown): void {
+  const error = err instanceof Error ? err : new Error(String(err));
+  const hint = err instanceof UserError || err instanceof ApiError ? err.hint : undefined;
+  console.error(red(`✘ ${error.message}`));
+  if (hint) console.error(`  ${hint}`);
+  if (process.env.CF_PC_DEBUG === "1") console.error(error.stack);
+}
+
 type Spinner = { update(text: string): void; stop(finalText?: string): void };
 
 function spinner(initialText: string): Spinner {
@@ -166,17 +262,20 @@ function spinner(initialText: string): Spinner {
 
 function parseCli() {
   try {
-    return parseArgs({
+    const parsed = parseArgs({
+      allowPositionals: true,
       options: {
         project: { type: "string", short: "p" },
         keep: { type: "string", short: "k", default: "5" },
         jobs: { type: "string", short: "j", default: String(DEFAULT_JOBS) },
         "dry-run": { type: "boolean", default: false },
         "keep-production": { type: "boolean", default: false },
+        clear: { type: "boolean", default: false },
         version: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
-    }).values;
+    });
+    return { ...parsed.values, positionals: parsed.positionals };
   } catch (err) {
     console.error(`Invalid arguments: ${(err as Error).message}`);
     console.error(USAGE);
@@ -195,8 +294,11 @@ if (args.help) {
   console.log("      --keep-production  never delete production deployments");
   console.log("      --version          print the version");
   console.log("  -h, --help             show this help");
+  console.log("      cf-pc auth         store Cloudflare credentials in the keyring");
+  console.log("      cf-pc auth --clear remove stored credentials");
   console.log("");
   console.log("Examples:");
+  console.log("  cf-pc auth");
   console.log("  cf-pc -p my-project --dry-run");
   console.log("  cf-pc -p my-project -k 10");
   console.log("  cf-pc -p my-project -k 5 --keep-production");
@@ -207,6 +309,8 @@ if (args.help) {
   console.log("  NO_COLOR           disable color when set");
   console.log("  FORCE_COLOR        force color when set to a value other than 0");
   console.log("  CF_PC_API_BASE     override the API origin (advanced)");
+  console.log("  CF_PC_NO_KEYRING=1 disable keyring credential lookup");
+  console.log("  CF_PC_SECRET_TOOL  path to the secret-tool executable (advanced)");
   console.log("  CF_PC_DEBUG=1      print stack traces and retry notices");
   process.exit(0);
 }
@@ -214,6 +318,32 @@ if (args.help) {
 if (args.version) {
   console.log(pkg.version);
   process.exit(0);
+}
+
+const [command, ...rest] = args.positionals;
+if (command !== undefined) {
+  if (command === "auth") {
+    if (rest.length > 0) {
+      console.error(`Unknown argument for auth: ${rest[0]}`);
+      console.error(USAGE);
+      process.exit(1);
+    }
+    try {
+      runAuth(args.clear);
+    } catch (err) {
+      reportError(err);
+      process.exit(1);
+    }
+    process.exit(0);
+  }
+  console.error(`Unknown command: ${command}`);
+  console.error(USAGE);
+  process.exit(1);
+}
+if (args.clear) {
+  console.error("--clear is only valid with `cf-pc auth`.");
+  console.error(USAGE);
+  process.exit(1);
 }
 
 const PROJECT = (args.project ?? "").trim();
@@ -239,11 +369,22 @@ if (!Number.isInteger(JOBS) || JOBS < 1) {
   process.exit(1);
 }
 
-const token = process.env.CF_API_TOKEN?.trim().replace(/^Bearer\s+/i, "");
-const accountId = process.env.CF_ACCOUNT_ID?.trim();
+const envToken = process.env.CF_API_TOKEN?.trim().replace(/^Bearer\s+/i, "");
+const envAccountId = process.env.CF_ACCOUNT_ID?.trim();
+
+let token: string | undefined;
+let accountId: string | undefined;
+try {
+  token = envToken || keyringLookup("api-token");
+  accountId = envAccountId || keyringLookup("account-id");
+} catch (err) {
+  reportError(err);
+  process.exit(1);
+}
 
 if (!token || !accountId) {
-  console.error("Missing CF_API_TOKEN or CF_ACCOUNT_ID env vars.");
+  console.error("Missing Cloudflare credentials.");
+  console.error("Set CF_API_TOKEN and CF_ACCOUNT_ID, or run `cf-pc auth` to store them in your keyring.");
   process.exit(1);
 }
 
@@ -558,10 +699,6 @@ async function main() {
 }
 
 main().catch((err: unknown) => {
-  const error = err instanceof Error ? err : new Error(String(err));
-  const hint = err instanceof UserError || err instanceof ApiError ? err.hint : undefined;
-  console.error(red(`✘ ${error.message}`));
-  if (hint) console.error(`  ${hint}`);
-  if (process.env.CF_PC_DEBUG === "1") console.error(error.stack);
+  reportError(err);
   process.exitCode = 1;
 });

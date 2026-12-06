@@ -11,7 +11,7 @@ const CLI = fileURLToPath(new URL("../dist/cf-pc.js", import.meta.url));
 function run(args: string[]) {
   return spawnSync(NODE, [CLI, ...args], {
     encoding: "utf8",
-    env: { ...process.env, CF_API_TOKEN: "", CF_ACCOUNT_ID: "" },
+    env: { ...process.env, CF_API_TOKEN: "", CF_ACCOUNT_ID: "", CF_PC_NO_KEYRING: "1" },
   });
 }
 

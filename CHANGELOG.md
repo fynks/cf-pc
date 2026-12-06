@@ -2,6 +2,18 @@
 
 All notable changes to `cf-pc` are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `cf-pc auth` stores the Cloudflare API token and account ID in the desktop keyring through `secret-tool`; `cf-pc auth --clear` removes them.
+- Keyring credentials are used when `CF_API_TOKEN` / `CF_ACCOUNT_ID` are unset. Environment variables still take precedence.
+- `CF_PC_NO_KEYRING=1` disables keyring lookup and `CF_PC_SECRET_TOOL` overrides the `secret-tool` path.
+
+### Changed
+
+- The README Credentials section recommends `cf-pc auth` instead of `set -x`, so tokens no longer land in fish history.
+
 ## [0.2.1] - 2026-11-28
 
 ### Changed

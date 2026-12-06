@@ -33,19 +33,22 @@ The published `cf-pc` command is plain JavaScript and requires Node 26 or newer.
 
 ## Credentials
 
-`cf-pc` needs two environment variables:
+Store the credentials once in your desktop keyring:
 
-- `CF_API_TOKEN` - a Cloudflare API token with **Pages: Edit** permission. Get it from the Cloudflare dashboard → My Profile → API Tokens → Create Token.
-- `CF_ACCOUNT_ID` - your Cloudflare Account ID. Get it from the Cloudflare dashboard → right sidebar on any domain/account page.
-
-Set them in fish:
-
-```fish
-set -x CF_API_TOKEN your_token_here
-set -x CF_ACCOUNT_ID your_account_id_here
+```bash
+cf-pc auth
 ```
 
-To persist across sessions, add these to `~/.config/fish/config.fish`.
+On Linux this uses the Secret Service API through `secret-tool` (`libsecret-tools` on Debian/Arch, `libsecret` on Fedora) and works with KDE Wallet. It prompts for your account ID and token; the token is not echoed and is never written to shell history.
+
+For CI or one-off runs, set the environment variables instead:
+
+```bash
+export CF_API_TOKEN=...
+export CF_ACCOUNT_ID=...
+```
+
+Environment variables take precedence over the keyring. In fish, `read -sx CF_API_TOKEN` prompts without writing the value to history.
 
 ## Usage
 
@@ -100,6 +103,8 @@ The project name is always required.
 ## Advanced
 
 - `CF_PC_API_BASE` overrides the API origin for tests or a proxy.
+- `CF_PC_NO_KEYRING=1` disables keyring credential lookup.
+- `CF_PC_SECRET_TOOL` overrides the `secret-tool` executable path.
 - `CF_PC_DEBUG=1` prints stack traces and retry notices.
 
 ## Behavior notes
@@ -110,7 +115,8 @@ The project name is always required.
 
 ## Troubleshooting
 
-- `Missing CF_API_TOKEN or CF_ACCOUNT_ID env vars.` - set both variables in the current shell session.
+- `Missing Cloudflare credentials.` - run `cf-pc auth`, or set both `CF_API_TOKEN` and `CF_ACCOUNT_ID`.
+- `secret-tool was not found.` - install `libsecret-tools` (Debian/Arch) or `libsecret` (Fedora), or use the environment variables instead.
 - `Unauthorized (401)` - the token is invalid or expired. Check `CF_API_TOKEN`, then create a token with Pages:Edit permission.
 - `Forbidden (403)` - the token lacks Pages:Edit permission or the Account ID is wrong.
 - `Not found (404)` on list - check that `-p` matches the project name in the Cloudflare dashboard exactly. On delete, a 404 is reported as already gone and does not fail the run.
