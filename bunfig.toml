@@ -1,0 +1,7 @@
+[fmt]
+printWidth = 120
+
+[lint.rules]
+# The tests assert on ANSI escape codes and cleanText strips control
+# characters; both intentionally use control-character regexes.
+"no-control-regex" = "off"

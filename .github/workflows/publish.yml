@@ -15,18 +15,20 @@ jobs:
     runs-on: ubuntu-latest
     environment: npm-publish
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 26
+          node-version-file: .node-version
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
       - name: Verify tag matches package version
         if: startsWith(github.ref, 'refs/tags/v')
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
-      # npm publish runs prepack: bun check, unit tests, dist build and dist tests.
+      # npm publish runs prepack: format check, lint, typecheck, unit tests, dist build and dist tests.
       - run: npm publish
       - name: Create GitHub release
         if: startsWith(github.ref, 'refs/tags/v')

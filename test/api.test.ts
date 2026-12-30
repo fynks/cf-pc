@@ -443,7 +443,11 @@ test("reports a malformed deployment list without a stack", async () => {
 
 test("lists deployments across two pages without duplicates", async () => {
   const all = Array.from({ length: 30 }, (_, i) =>
-    deployment(`id${String(i).padStart(6, "0")}-aaaa`, "preview", new Date(Date.UTC(2026, 10, 27, 0, 0, i)).toISOString()),
+    deployment(
+      `id${String(i).padStart(6, "0")}-aaaa`,
+      "preview",
+      new Date(Date.UTC(2026, 10, 27, 0, 0, i)).toISOString(),
+    ),
   );
   let listCalls = 0;
   const api = await startMockApi((req, res) => {
@@ -499,7 +503,11 @@ test("surfaces the API error detail when a 200 response has success false", asyn
 
 test("stops when pagination does not advance", async () => {
   const same = Array.from({ length: 25 }, (_, i) =>
-    deployment(`id${String(i).padStart(6, "0")}-aaaa`, "preview", new Date(Date.UTC(2026, 10, 27, 0, 0, i)).toISOString()),
+    deployment(
+      `id${String(i).padStart(6, "0")}-aaaa`,
+      "preview",
+      new Date(Date.UTC(2026, 10, 27, 0, 0, i)).toISOString(),
+    ),
   );
   const api = await startMockApi((req, res) => {
     if (req.method === "GET" && req.url === projectUrl) {

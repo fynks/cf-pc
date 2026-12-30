@@ -15,10 +15,13 @@
   },
   "scripts": {
     "build": "bun build ./cf-pages-cleanup.ts --target=node --outfile=dist/cf-pc.js",
-    "test": "bun test test/cli.test.ts test/api.test.ts test/keyring.test.ts",
-    "test:dist": "npm run build && bun test test/dist.test.ts",
+    "test": "node --test test/cli.test.ts test/api.test.ts test/keyring.test.ts",
+    "test:dist": "npm run build && node --test test/dist.test.ts",
     "check": "bun check",
-    "prepack": "npm test && npm run test:dist && npm run check"
+    "lint": "bun lint",
+    "format": "bun fmt cf-pages-cleanup.ts test",
+    "format:check": "bun fmt --check cf-pages-cleanup.ts test",
+    "prepack": "npm run format:check && npm run lint && npm run check && npm test && npm run test:dist"
   },
   "repository": {
     "type": "git",
@@ -42,6 +45,6 @@
   "author": "fynks",
   "license": "MIT",
   "devDependencies": {
-    "@types/node": "^26.6.11"
+    "@types/node": "^26.6.12"
   }
 }
