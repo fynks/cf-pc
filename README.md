@@ -29,7 +29,7 @@ or, with Bun:
 bun add -g cf-pc
 ```
 
-The published `cf-pc` command is plain JavaScript and requires Node 26 or newer. Node 26 is also the runtime for the TypeScript source and the tests. Bun is only needed to build from source.
+The published `cf-pc` command is plain JavaScript and requires Node 26 or newer. Node 26.15.1 (see `.node-version`) is also the runtime for the TypeScript source and the tests, which run on the built-in `node --test` runner. Bun 1.5.0 (see `.bun-version`) is only needed to build from source, type-check, lint, and format.
 
 ## Credentials
 
@@ -136,4 +136,4 @@ git tag -a v0.2.1 -m "cf-pc 0.2.1"
 git push origin v0.2.1
 ```
 
-The workflow verifies the tag matches `package.json`, then runs the typecheck, tests, dist build, and publish.
+The workflow verifies the tag matches `package.json`, then runs the format check, lint, typecheck, tests, dist build, and publish.

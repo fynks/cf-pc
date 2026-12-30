@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url";
 
 const CLI = fileURLToPath(new URL("../cf-pages-cleanup.ts", import.meta.url));
 
-// The CLI is a Node 26 program. Under `bun test`, process.execPath is Bun,
-// so spawn Node explicitly to keep the tests exercising the real runtime.
+// The CLI is a Node 26 program. Tests normally run under `node --test`,
+// where process.execPath is Node; under `bun test` it is Bun, so spawn Node
+// explicitly to keep the tests exercising the real runtime either way.
 export const NODE = (process.versions as Record<string, string | undefined>).bun ? "node" : process.execPath;
 
 export type CliResult = { code: number | null; stdout: string; stderr: string };
@@ -38,10 +39,20 @@ export function runCli(args: string[], env: Record<string, string> = {}, input?:
     const stderrStream = child.stderr!;
     stdoutStream.setEncoding("utf8");
     stderrStream.setEncoding("utf8");
-    stdoutStream.on("data", (chunk: string) => { stdout += chunk; });
-    stderrStream.on("data", (chunk: string) => { stderr += chunk; });
-    child.on("error", (error) => { clearTimeout(timer); reject(error); });
-    child.on("close", (code) => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
+    stdoutStream.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    stderrStream.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
   });
 }
 
@@ -72,7 +83,7 @@ export async function startMockApi(
     baseUrl: `http://127.0.0.1:${address.port}`,
     requests,
     deletedIds,
-    close: () => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
+    close: () => new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
   };
   return api;
 }
@@ -95,7 +106,9 @@ export function createFakeKeyring(): FakeKeyring {
   const stateDir = join(root, "state");
   mkdirSync(stateDir, { recursive: true });
   const script = join(root, "secret-tool");
-  writeFileSync(script, `#!/bin/sh
+  writeFileSync(
+    script,
+    `#!/bin/sh
 set -eu
 [ $# -gt 0 ] || exit 0
 cmd=$1
@@ -106,7 +119,8 @@ case "$cmd" in
   lookup) [ -f "$file" ] && cat "$file" || exit 1 ;;
   clear) rm -f "$file" ;;
 esac
-`);
+`,
+  );
   chmodSync(script, 0o755);
   const file = (key: "api-token" | "account-id") => join(stateDir, key);
   return {
@@ -117,10 +131,18 @@ esac
       CF_PC_NO_KEYRING: "",
     },
     read(key) {
-      try { return readFileSync(file(key), "utf8"); } catch { return undefined; }
+      try {
+        return readFileSync(file(key), "utf8");
+      } catch {
+        return undefined;
+      }
     },
-    write(key, value) { writeFileSync(file(key), value); },
-    close() { rmSync(root, { recursive: true, force: true }); },
+    write(key, value) {
+      writeFileSync(file(key), value);
+    },
+    close() {
+      rmSync(root, { recursive: true, force: true });
+    },
   };
 }
 

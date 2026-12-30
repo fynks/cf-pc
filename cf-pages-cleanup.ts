@@ -4,29 +4,29 @@
 
 import { spawnSync } from "node:child_process";
 import { closeSync, openSync, readFileSync, readSync } from "node:fs";
-import { parseArgs } from "node:util";
+import { parseArgs, styleText } from "node:util";
 import pkg from "./package.json" with { type: "json" };
 
 const DEFAULT_JOBS = 5;
-const USAGE = "Usage: cf-pc -p <project> [-k keep] [-j jobs] [--keep-production] [--dry-run] [-h] [--version]\n       cf-pc auth [--clear]";
+const USAGE =
+  "Usage: cf-pc -p <project> [-k keep] [-j jobs] [--keep-production] [--dry-run] [-h] [--version]\n       cf-pc auth [--clear]";
 
 const IS_TTY = process.stdout.isTTY === true;
 const NO_COLOR = "NO_COLOR" in process.env;
 const FORCE_COLOR = process.env.FORCE_COLOR;
-const COLORS = FORCE_COLOR !== undefined && FORCE_COLOR !== ""
-  ? FORCE_COLOR !== "0" && FORCE_COLOR !== "false"
-  : IS_TTY && !NO_COLOR;
+const COLORS =
+  FORCE_COLOR !== undefined && FORCE_COLOR !== ""
+    ? FORCE_COLOR !== "0" && FORCE_COLOR !== "false"
+    : IS_TTY && !NO_COLOR;
 
-function wrap(code: number, text: string): string {
-  return COLORS ? `\x1b[${code}m${text}\x1b[0m` : text;
-}
-
-const bold = (t: string) => wrap(1, t);
-const dim = (t: string) => wrap(2, t);
-const red = (t: string) => wrap(31, t);
-const green = (t: string) => wrap(32, t);
-const yellow = (t: string) => wrap(33, t);
-const cyan = (t: string) => wrap(36, t);
+// styleText detects color support itself; gating on COLORS preserves this
+// CLI's NO_COLOR/FORCE_COLOR semantics (including empty-string values).
+const bold = (t: string) => (COLORS ? styleText("bold", t) : t);
+const dim = (t: string) => (COLORS ? styleText("dim", t) : t);
+const red = (t: string) => (COLORS ? styleText("red", t) : t);
+const green = (t: string) => (COLORS ? styleText("green", t) : t);
+const yellow = (t: string) => (COLORS ? styleText("yellow", t) : t);
+const cyan = (t: string) => (COLORS ? styleText("cyan", t) : t);
 
 function pad(text: string, width: number): string {
   return text.length >= width ? text : text + " ".repeat(width - text.length);
@@ -67,16 +67,18 @@ type Project = {
 };
 
 type LiveProduction =
-  | { deployment: Deployment; reason: "canonical" | "newest-successful" | "newest-production" }
-  | { reason: "none" };
+  { deployment: Deployment; reason: "canonical" | "newest-successful" | "newest-production" } | { reason: "none" };
 
 type LiveSource = Exclude<LiveProduction["reason"], "none">;
 
 function liveProductionSource(reason: LiveSource): string {
   switch (reason) {
-    case "canonical": return "canonical metadata";
-    case "newest-successful": return "fallback: newest successful production";
-    case "newest-production": return "fallback: newest production";
+    case "canonical":
+      return "canonical metadata";
+    case "newest-successful":
+      return "fallback: newest successful production";
+    case "newest-production":
+      return "fallback: newest production";
   }
 }
 
@@ -166,10 +168,14 @@ function keyringLookup(key: KeyringKey): string | undefined {
 }
 
 function keyringStore(key: KeyringKey, value: string): boolean {
-  const result = spawnSync(SECRET_TOOL, ["store", `--label=${KEYRING_LABELS[key]}`, "service", KEYRING_SERVICE, "key", key], {
-    input: value,
-    stdio: ["pipe", "ignore", "inherit"],
-  });
+  const result = spawnSync(
+    SECRET_TOOL,
+    ["store", `--label=${KEYRING_LABELS[key]}`, "service", KEYRING_SERVICE, "key", key],
+    {
+      input: value,
+      stdio: ["pipe", "ignore", "inherit"],
+    },
+  );
   return result.status === 0;
 }
 
@@ -205,7 +211,11 @@ function runAuth(clear: boolean): void {
   if (clear) {
     const removedToken = keyringClear("api-token");
     const removedAccount = keyringClear("account-id");
-    console.log(removedToken || removedAccount ? "Removed cf-pc credentials from the keyring." : "No cf-pc credentials found in the keyring.");
+    console.log(
+      removedToken || removedAccount
+        ? "Removed cf-pc credentials from the keyring."
+        : "No cf-pc credentials found in the keyring.",
+    );
     return;
   }
 
@@ -214,7 +224,11 @@ function runAuth(clear: boolean): void {
     if (!accountId) throw new UserError("Account ID cannot be empty.");
     if (!keyringStore("account-id", accountId)) throw new UserError("Could not store the account ID in the keyring.");
     process.stdout.write("Cloudflare API token (input hidden): ");
-    const result = spawnSync(SECRET_TOOL, ["store", `--label=${KEYRING_LABELS["api-token"]}`, "service", KEYRING_SERVICE, "key", "api-token"], { stdio: "inherit" });
+    const result = spawnSync(
+      SECRET_TOOL,
+      ["store", `--label=${KEYRING_LABELS["api-token"]}`, "service", KEYRING_SERVICE, "key", "api-token"],
+      { stdio: "inherit" },
+    );
     if (result.status !== 0) throw new UserError("Could not store the API token in the keyring.");
     console.log("Stored cf-pc credentials in the keyring.");
     return;
@@ -244,7 +258,12 @@ type Spinner = { update(text: string): void; stop(finalText?: string): void };
 function spinner(initialText: string): Spinner {
   if (!IS_TTY) {
     console.log(initialText);
-    return { update: () => {}, stop: (final) => { if (final !== undefined) console.log(final); } };
+    return {
+      update: () => {},
+      stop: (final) => {
+        if (final !== undefined) console.log(final);
+      },
+    };
   }
   const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
   let i = 0;
@@ -403,7 +422,11 @@ const baseHeaders = {
 };
 
 function cleanText(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+  return text
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
 }
 
 function apiErrorDetail(body: string): string {
@@ -476,10 +499,7 @@ async function apiRequest<T>(url: string, init: RequestInit = {}): Promise<T> {
         await sleep(RETRY_BASE_MS * 2 ** (attempt - 1));
         continue;
       }
-      throw new ApiError(
-        "Could not reach the Cloudflare API.",
-        "Check your network or proxy, then retry.",
-      );
+      throw new ApiError("Could not reach the Cloudflare API.", "Check your network or proxy, then retry.");
     }
     if (response.ok) {
       let data: unknown;
@@ -552,8 +572,12 @@ async function listAll(onProgress?: (count: number) => void): Promise<Deployment
     }
     let added = 0;
     for (const deployment of result) {
-      if (deployment && typeof deployment.id === "string" && !seen.has(deployment.id)) {
-        seen.set(deployment.id, deployment);
+      // getOrInsert returns the passed deployment only when it was newly inserted.
+      if (
+        deployment &&
+        typeof deployment.id === "string" &&
+        seen.getOrInsert(deployment.id, deployment) === deployment
+      ) {
         added++;
       }
     }
@@ -567,10 +591,7 @@ async function listAll(onProgress?: (count: number) => void): Promise<Deployment
   return [...seen.values()];
 }
 
-type DeleteOutcome =
-  | { status: "deleted" }
-  | { status: "already-gone" }
-  | { status: "failed"; error: string };
+type DeleteOutcome = { status: "deleted" } | { status: "already-gone" } | { status: "failed"; error: string };
 
 async function deleteDeployment(id: string): Promise<DeleteOutcome> {
   try {
@@ -624,7 +645,7 @@ async function main() {
   const keepProduction = KEEP_PRODUCTION ? "  ·  keep production" : "";
   console.log(
     bold(`cf-pc ${pkg.version}`) +
-      dim(`  ·  project ${PROJECT}  ·  keep last ${KEEP}  ·  jobs ${JOBS}  ·  ${mode}${keepProduction}`)
+      dim(`  ·  project ${PROJECT}  ·  keep last ${KEEP}  ·  jobs ${JOBS}  ·  ${mode}${keepProduction}`),
   );
 
   const fetching = spinner("Fetching deployments…");
@@ -639,12 +660,12 @@ async function main() {
     fetching.stop();
   }
   const counts = countByEnvironment(deployments);
-  console.log(`Found ${deployments.length} ${plural(deployments.length, "deployment")} (${counts.preview} preview, ${counts.production} production)`);
+  console.log(
+    `Found ${deployments.length} ${plural(deployments.length, "deployment")} (${counts.preview} preview, ${counts.production} production)`,
+  );
 
   // API returns newest first; sort explicitly to be safe.
-  deployments.sort(
-    (a, b) => new Date(b.created_on).getTime() - new Date(a.created_on).getTime()
-  );
+  deployments.sort((a, b) => new Date(b.created_on).getTime() - new Date(a.created_on).getTime());
 
   const keepIds = new Set(deployments.slice(0, KEEP).map((d) => d.id));
   // Never delete the deployment actually serving production, even when a
@@ -668,7 +689,9 @@ async function main() {
   const now = Date.now();
   const toDelete = deployments.filter((d) => !keepIds.has(d.id));
 
-  console.log(`Keeping ${bold(String(deployments.length - toDelete.length))}, deleting ${bold(String(toDelete.length))}`);
+  console.log(
+    `Keeping ${bold(String(deployments.length - toDelete.length))}, deleting ${bold(String(toDelete.length))}`,
+  );
 
   if (toDelete.length === 0) {
     console.log(green(`✔ Nothing to delete (${deployments.length} kept).`));

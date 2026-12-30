@@ -2,6 +2,15 @@
 
 All notable changes to `cf-pc` are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Updated `@types/node` to 26.6.12 (verified with `bun outdated`) and committed the Bun lockfile so `bun install --frozen-lockfile` is reproducible. Node 26.15.1 and Bun 1.5.0 are pinned in `.node-version`/`.bun-version`, and the GitHub Actions workflows use `actions/checkout@v7`, `actions/setup-node@v7`, and `oven-sh/setup-bun@v2`.
+- Tests now run on Node 26's built-in test runner (`node --test`) instead of `bun test`, so they exercise the real Node runtime.
+- Adopted Bun 1.5's built-in linter and formatter (`bun lint`/`bun fmt`, configured in `bunfig.toml` at print width 120). Both run in CI and in `prepack`.
+- CLI colors now use Node 26's `util.styleText`, and deployment deduplication uses `Map.prototype.getOrInsert`. No CLI behavior changes.
+
 ## [0.2.2] - 2026-12-06
 
 ### Added
