@@ -29,7 +29,7 @@ or, with Bun:
 bun add -g cf-pc
 ```
 
-The published `cf-pc` command is plain JavaScript and requires Node 26 or newer. Node 26.15.1 (see `.node-version`) is also the runtime for the TypeScript source and the tests, which run on the built-in `node --test` runner. Bun 1.5.0 (see `.bun-version`) is only needed to build from source, type-check, lint, and format.
+The published `cf-pc` command is plain JavaScript and requires Node 26 or newer. CI and local version files also track the latest Node 26.x (`.node-version` contains just `26`), and Node is the runtime for the TypeScript source and tests, which run on the built-in `node --test` runner. Bun 1.5.0 (see `.bun-version`) is only needed to build from source, type-check, lint, and format.
 
 ## Credentials
 
